@@ -36,13 +36,10 @@ final class ShareServer {
     }
 
     func stop() {
-        queue.async { [weak self] in
-            guard let self else { return }
+        queue.async { [self] in
             listener?.cancel()
             listener = nil
-            let all = connections.values
-            connections.removeAll()
-            all.forEach { $0.close() }
+            connections.values.filter { !$0.isClosing }.forEach { $0.close() }
         }
     }
 
@@ -53,8 +50,8 @@ final class ShareServer {
     }
 
     func closeEventStreams(token: String) {
-        queue.async { [weak self] in
-            self?.streams(for: token).forEach { $0.close() }
+        queue.async { [self] in
+            streams(for: token).forEach { $0.closeAfterSending("event: gone\ndata: 1\n\n") }
         }
     }
 
@@ -133,6 +130,7 @@ final class ShareConnection {
     private var headerTimer: DispatchWorkItem?
     private var pingTimer: DispatchSourceTimer?
     private var isClosed = false
+    private(set) var isClosing = false
     private(set) var eventToken: String?
 
     init(connection: NWConnection, router: ShareRouter, limits: ShareServer.Limits, queue: DispatchQueue,
@@ -162,7 +160,15 @@ final class ShareConnection {
     }
 
     func sendEvent(_ text: String) {
+        guard !isClosing else { return }
         send(Data(text.utf8)) {}
+    }
+
+    func closeAfterSending(_ text: String) {
+        guard !isClosed, !isClosing else { return }
+        isClosing = true
+        pingTimer?.cancel()
+        send(Data(text.utf8)) { self.close() }
     }
 
     func close() {
@@ -205,6 +211,7 @@ final class ShareConnection {
     }
 
     private func startEventStream() {
+        guard !isClosing else { return }
         watchForPeerClose()
         let interval = limits.keepAliveInterval
         let timer = DispatchSource.makeTimerSource(queue: queue)

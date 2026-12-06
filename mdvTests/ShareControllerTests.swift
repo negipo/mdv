@@ -255,6 +255,17 @@ final class ShareControllerTests: XCTestCase {
         wait(for: [client.expectation(containing: "event: change\ndata: 1\n\n")], timeout: 10)
     }
 
+    // 唯一の共有をunshareすると、eventsにつないだ接続にevent: goneが届き、そのあとポートにつながらない
+    func testUnshareSendsGoneToEventStream() {
+        let url = shareSync(docPath)
+        let client = EventStreamClient(pageURL: url)
+        clients.append(client)
+        wait(for: [client.expectation(containing: "retry: 2000\n\n")], timeout: 10)
+        controller.unshare(path: docPath)
+        wait(for: [client.expectation(containing: "event: gone\ndata: 1\n\n")], timeout: 10)
+        XCTAssertTrue(eventuallyRefused(url.appendingPathComponent("doc")))
+    }
+
     // ShareErrorの文言
     func testErrorMessages() {
         XCTAssertEqual(ShareController.ShareError.notOpen.message, "the file is not open in mdv")

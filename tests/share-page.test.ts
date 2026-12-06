@@ -143,8 +143,10 @@ describe("showDocument / showGone", () => {
 
 describe("start", () => {
   class FakeEventSource {
+    static readonly CLOSED = 2;
     static instances: FakeEventSource[] = [];
     listeners = new Map<string, () => void>();
+    readyState = 1;
     close = vi.fn();
     constructor(public url: string) {
       FakeEventSource.instances.push(this);
@@ -161,9 +163,11 @@ describe("start", () => {
   let visibilityListeners: EventListenerOrEventListenerObject[] = [];
   let currentBody: () => Response;
 
+  const realSetTimeout = setTimeout;
+
   const flush = async () => {
     for (let i = 0; i < 20; i++) {
-      await new Promise((r) => setTimeout(r, 0));
+      await new Promise((r) => realSetTimeout(r, 0));
     }
   };
 
@@ -198,6 +202,7 @@ describe("start", () => {
     for (const listener of visibilityListeners) {
       document.removeEventListener("visibilitychange", listener);
     }
+    vi.useRealTimers();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
@@ -279,6 +284,62 @@ describe("start", () => {
     FakeEventSource.instances[0].emit("change");
     await flush();
     expect(document.querySelector("#content h1")?.textContent).toBe("Fixed");
+  });
+
+  // goneイベントで共有終了を表示しEventSourceを閉じる
+  it("goneイベントで共有終了の文言を表示しEventSourceを閉じる", async () => {
+    start();
+    await flush();
+    FakeEventSource.instances[0].emit("gone");
+    await flush();
+    expect(document.querySelector("#content")?.textContent).toBe(
+      "This document is no longer shared.",
+    );
+    expect(FakeEventSource.instances[0].close).toHaveBeenCalled();
+  });
+
+  // errorイベントでdocを取り直し、404なら共有終了を表示する
+  it("errorイベントで再取得し404なら共有終了を表示する", async () => {
+    start();
+    await flush();
+    const before = docUrls().length;
+    currentBody = () => response(404);
+    FakeEventSource.instances[0].emit("error");
+    await flush();
+    expect(docUrls().length).toBe(before + 1);
+    expect(document.querySelector("#content")?.textContent).toBe(
+      "This document is no longer shared.",
+    );
+  });
+
+  // EventSourceがCLOSEDならerrorのあと2000ms後に1つだけ開き直す
+  it("CLOSEDのerrorでは2000ms後にEventSourceを1つだけ開き直す", async () => {
+    start();
+    await flush();
+    vi.useFakeTimers();
+    FakeEventSource.instances[0].readyState = FakeEventSource.CLOSED;
+    FakeEventSource.instances[0].emit("error");
+    FakeEventSource.instances[0].emit("error");
+    await flush();
+    vi.advanceTimersByTime(1999);
+    expect(FakeEventSource.instances.length).toBe(1);
+    vi.advanceTimersByTime(1);
+    expect(FakeEventSource.instances.length).toBe(2);
+    expect(FakeEventSource.instances[1].url).toBe("events");
+    vi.advanceTimersByTime(10000);
+    expect(FakeEventSource.instances.length).toBe(2);
+  });
+
+  // errorイベントの再取得が通信失敗なら今の表示を保つ
+  it("errorイベントの再取得が通信失敗なら前の表示が残る", async () => {
+    start();
+    await flush();
+    fetchMock.mockImplementation(async () => {
+      throw new TypeError("Failed to fetch");
+    });
+    FakeEventSource.instances[0].emit("error");
+    await flush();
+    expect(document.querySelector("#content h1")?.textContent).toBe("First");
   });
 
   // 最初の取得が503でもEventSourceは開く

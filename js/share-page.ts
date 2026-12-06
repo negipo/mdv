@@ -79,11 +79,18 @@ export function start(): void {
   let refetchRequested = false;
   let gone = false;
   let source: EventSource | null = null;
+  let reopenTimer: ReturnType<typeof setTimeout> | null = null;
 
   const applyTheme = () => {
     const theme = darkQuery.matches ? "dark" : "light";
     document.documentElement.dataset.theme = theme;
     applyRenderTheme(theme);
+  };
+
+  const markGone = () => {
+    gone = true;
+    source?.close();
+    showGone(container);
   };
 
   const refresh = async () => {
@@ -108,9 +115,7 @@ export function start(): void {
           } catch {}
         }
       } else if (result.kind === "gone") {
-        gone = true;
-        source?.close();
-        showGone(container);
+        markGone();
       }
     } finally {
       fetching = false;
@@ -137,6 +142,30 @@ export function start(): void {
     }
   });
 
+  const openEvents = () => {
+    const current = new EventSource("events");
+    source = current;
+    current.addEventListener("open", () => void refresh());
+    current.addEventListener("change", () => void refresh());
+    current.addEventListener("gone", markGone);
+    current.addEventListener("error", async () => {
+      await refresh();
+      if (
+        gone ||
+        reopenTimer !== null ||
+        current.readyState !== EventSource.CLOSED
+      ) {
+        return;
+      }
+      reopenTimer = setTimeout(() => {
+        reopenTimer = null;
+        if (!gone) {
+          openEvents();
+        }
+      }, 2000);
+    });
+  };
+
   const connect = async () => {
     try {
       await initHighlighter();
@@ -145,9 +174,7 @@ export function start(): void {
     if (gone) {
       return;
     }
-    source = new EventSource("events");
-    source.addEventListener("open", () => void refresh());
-    source.addEventListener("change", () => void refresh());
+    openEvents();
   };
   void connect();
 }

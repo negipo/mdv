@@ -250,8 +250,18 @@ final class ShareServerTests: XCTestCase {
         wait(for: [client.expectation(containing: ": ping\n\n")], timeout: 10)
     }
 
-    // closeEventStreamsでその文字列の接続だけが終わる
-    func testCloseEventStreams() throws {
+    // closeEventStreamsでその文字列の接続にevent: goneが届き、そのあと接続が終わる
+    func testCloseEventStreamsSendsGoneThenCloses() throws {
+        let token = try share("note.md", "x")
+        let port = try startServer()
+        let client = openEvents(port, token: token)
+        server?.closeEventStreams(token: token)
+        wait(for: [client.expectation(containing: "event: gone\ndata: 1\n\n")], timeout: 10)
+        wait(for: [client.closedExpectation()], timeout: 10)
+    }
+
+    // closeEventStreamsは別の文字列の接続に何も送らず、その接続には後の変更通知が届く
+    func testCloseEventStreamsLeavesOtherTokens() throws {
         let token = try share("note.md", "x")
         let otherToken = try share("other.md", "y")
         let port = try startServer()
@@ -261,6 +271,25 @@ final class ShareServerTests: XCTestCase {
         wait(for: [client.closedExpectation()], timeout: 10)
         server?.notifyChanged(token: otherToken)
         wait(for: [other.expectation(containing: "event: change")], timeout: 10)
+        XCTAssertTrue(other.text.hasSuffix("retry: 2000\n\nevent: change\ndata: 1\n\n"), other.text)
+    }
+
+    // closeEventStreamsの直後にstopして参照を捨てても、event: goneが届き、そのあとポートにつなげない
+    func testCloseEventStreamsSurvivesStopAndRelease() throws {
+        let token = try share("note.md", "x")
+        let port = try startServer()
+        let client = openEvents(port, token: token)
+        server?.closeEventStreams(token: token)
+        server?.stop()
+        server = nil
+        wait(for: [client.expectation(containing: "event: gone\ndata: 1\n\n")], timeout: 10)
+        wait(for: [client.closedExpectation()], timeout: 10)
+        let refused = eventually {
+            let probe = connect(port)
+            wait(for: [probe.closedExpectation()], timeout: 10)
+            return !probe.connected
+        }
+        XCTAssertTrue(refused)
     }
 
     // stop後は同じポートにつなげない
