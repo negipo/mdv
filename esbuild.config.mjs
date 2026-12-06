@@ -17,7 +17,8 @@ await build({
   outfile: "mdv/Resources/share.js",
   platform: "browser",
   format: "iife",
-  sourcemap: true,
+  minify: true,
+  sourcemap: false,
   target: "es2022",
 });
 

@@ -11,7 +11,6 @@ mdv-*.zip
 mdv/Resources/renderer.js
 mdv/Resources/renderer.js.map
 mdv/Resources/share.js
-mdv/Resources/share.js.map
 mdv/Resources/*.wasm
 mdv/Resources/*.woff2
 mdv/Resources/fonts/

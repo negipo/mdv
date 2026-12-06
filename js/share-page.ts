@@ -102,8 +102,10 @@ export function start(): void {
           lastDoc?.name !== result.doc.name ||
           lastDoc?.markdown !== result.doc.markdown;
         if (changed) {
-          lastDoc = result.doc;
-          await showDocument(container, result.doc);
+          try {
+            await showDocument(container, result.doc);
+            lastDoc = result.doc;
+          } catch {}
         }
       } else if (result.kind === "gone") {
         gone = true;
@@ -123,7 +125,9 @@ export function start(): void {
   darkQuery.addEventListener("change", async () => {
     applyTheme();
     if (lastDoc && !gone) {
-      await showDocument(container, lastDoc);
+      try {
+        await showDocument(container, lastDoc);
+      } catch {}
     }
   });
 

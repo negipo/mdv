@@ -6,6 +6,22 @@ vi.mock("../js/markdown", async (importOriginal) => {
   return { ...actual, initHighlighter: () => Promise.resolve() };
 });
 
+const renderControl = vi.hoisted(() => ({ failNext: false }));
+
+vi.mock("../js/render-core", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../js/render-core")>();
+  return {
+    ...actual,
+    runMermaid: async (container: ParentNode) => {
+      if (renderControl.failNext) {
+        renderControl.failNext = false;
+        throw new Error("mermaid syntax error");
+      }
+      await actual.runMermaid(container);
+    },
+  };
+});
+
 import {
   fetchDoc,
   neutralizeLocalReferences,
@@ -155,6 +171,7 @@ describe("start", () => {
 
   beforeEach(() => {
     FakeEventSource.instances = [];
+    renderControl.failNext = false;
     document.body.innerHTML = '<div id="content"></div>';
     currentBody = () => response(200, { name: "p.md", markdown: "# First" });
     fetchMock = vi.fn().mockImplementation(async () => currentBody());
@@ -250,5 +267,25 @@ describe("start", () => {
     FakeEventSource.instances[0].emit("change");
     await flush();
     expect(docUrls().length).toBe(before);
+  });
+
+  // 最初の描画が失敗してもEventSourceは開き、次のchangeで描画できる
+  it("描画が失敗してもEventSourceを開き次のchangeで描画する", async () => {
+    renderControl.failNext = true;
+    start();
+    await flush();
+    expect(FakeEventSource.instances.length).toBe(1);
+    currentBody = () => response(200, { name: "p.md", markdown: "# Fixed" });
+    FakeEventSource.instances[0].emit("change");
+    await flush();
+    expect(document.querySelector("#content h1")?.textContent).toBe("Fixed");
+  });
+
+  // 最初の取得が503でもEventSourceは開く
+  it("最初の取得が503でもEventSourceを開く", async () => {
+    currentBody = () => response(503);
+    start();
+    await flush();
+    expect(FakeEventSource.instances.length).toBe(1);
   });
 });
