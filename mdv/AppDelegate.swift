@@ -5,6 +5,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var isFinishedLaunching = false
     private var settingsController: SettingsWindowController?
     private var appearanceObservation: NSKeyValueObservation?
+    var cliSocketServer: CLISocketServer?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         isFinishedLaunching = true
@@ -17,6 +18,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             object: nil
         )
         promptCLIInstallIfNeeded()
+        startCLISocketIfNeeded()
         openInitialFiles()
     }
 
@@ -40,6 +42,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         WindowManager.shared.saveSession()
+        stopCLISocket()
         return .terminateNow
     }
 
@@ -84,6 +87,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         if menuItem.action == #selector(reopenClosedTab(_:)) {
             return WindowManager.shared.canReopenLastClosed
+        }
+
+        if let isEnabled = validateShareMenuItem(menuItem) {
+            return isEnabled
         }
 
         let copyActions: [Selector] = [
@@ -153,7 +160,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         WindowManager.shared.reopenLastClosed()
     }
 
-    private func withKeyWindowController(_ body: (MarkdownWindowController) -> Void) {
+    func withKeyWindowController(_ body: (MarkdownWindowController) -> Void) {
         if let window = NSApplication.shared.keyWindow,
            let controller = window.windowController as? MarkdownWindowController {
             body(controller)
@@ -292,6 +299,7 @@ extension AppDelegate {
         )
         reopenItem.keyEquivalentModifierMask = [.command, .shift]
         menu.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        addShareMenuItems(to: menu)
         item.submenu = menu
         return item
     }

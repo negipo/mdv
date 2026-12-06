@@ -69,6 +69,8 @@ class MarkdownWindowController: NSWindowController, WKScriptMessageHandler, WKNa
     private var pendingMarkdown: String?
     private var pendingBasePath: String?
     private var currentZoom: CGFloat = 1.0
+    private var isFileDeleted = false
+    var shareController: ShareController = .shared
 
     var onWindowClose: ((String) -> Void)?
     var onWindowStateChange: ((NSWindow) -> Void)?
@@ -90,6 +92,8 @@ class MarkdownWindowController: NSWindowController, WKScriptMessageHandler, WKNa
         setupWebView()
         window.contentView = webView
         window.delegate = self
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(updateTitle), name: ShareController.didChangeNotification, object: nil)
     }
 
     required init?(coder: NSCoder) {
@@ -125,7 +129,8 @@ class MarkdownWindowController: NSWindowController, WKScriptMessageHandler, WKNa
         filePath = path
         gitRoot = resolveGitRoot(for: path)
         window?.representedURL = URL(fileURLWithPath: path)
-        window?.title = (path as NSString).lastPathComponent
+        isFileDeleted = false
+        updateTitle()
 
         loadAndSendMarkdown()
         startWatching()
@@ -133,6 +138,16 @@ class MarkdownWindowController: NSWindowController, WKScriptMessageHandler, WKNa
 
     func reloadFile() {
         loadAndSendMarkdown()
+    }
+
+    static func displayTitle(fileName: String, isDeleted: Bool, isShared: Bool) -> String {
+        fileName + (isDeleted ? " (削除済み)" : "") + (isShared ? " — Shared" : "")
+    }
+
+    @objc private func updateTitle() {
+        guard let filePath else { return }
+        window?.title = Self.displayTitle(fileName: (filePath as NSString).lastPathComponent,
+                                          isDeleted: isFileDeleted, isShared: shareController.isShared(path: filePath))
     }
 
     private func resolveGitRoot(for path: String) -> String? {
@@ -244,7 +259,8 @@ class MarkdownWindowController: NSWindowController, WKScriptMessageHandler, WKNa
 
         guard FileManager.default.fileExists(atPath: filePath) else {
             fileWatcher?.stop()
-            window?.title = "\((filePath as NSString).lastPathComponent) (削除済み)"
+            isFileDeleted = true
+            updateTitle()
             return
         }
 
@@ -288,6 +304,7 @@ class MarkdownWindowController: NSWindowController, WKScriptMessageHandler, WKNa
         guard let filePath = filePath else { return }
         fileWatcher = FileWatcher(filePath: filePath) { [weak self] in
             self?.loadAndSendMarkdown()
+            self?.shareController.documentChanged(path: filePath)
         }
         fileWatcher?.start()
     }
@@ -399,6 +416,7 @@ extension MarkdownWindowController: NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         fileWatcher?.stop()
         if let path = filePath {
+            shareController.unshare(path: path)
             onWindowClose?(path)
         }
     }
