@@ -12,17 +12,22 @@ final class ShareServer {
     private let router: ShareRouter
     private let limits: Limits
     private let sourceFilter: (UInt32) -> Bool
+    private let onListenerFailure: () -> Void
     private let queue = DispatchQueue(label: "com.negipo.mdv.share-server")
     private var listener: NWListener?
+    private var isListening = false
+    private var startCompletion: ((Result<UInt16, Error>) -> Void)?
     private var connections: [ObjectIdentifier: ShareConnection] = [:]
 
     init(router: ShareRouter, limits: Limits = Limits(),
          sourceFilter: @escaping (UInt32) -> Bool = {
              LocalNetwork.isAllowedSource($0, interfaces: LocalNetwork.interfaces())
-         }) {
+         },
+         onListenerFailure: @escaping () -> Void = {}) {
         self.router = router
         self.limits = limits
         self.sourceFilter = sourceFilter
+        self.onListenerFailure = onListenerFailure
     }
 
     deinit {
@@ -55,6 +60,12 @@ final class ShareServer {
         }
     }
 
+    func listenerStateDidChange(_ state: NWListener.State) {
+        queue.async { [self] in
+            applyListenerState(state)
+        }
+    }
+
     static func ipv4Address(of endpoint: NWEndpoint) -> UInt32? {
         guard case .hostPort(host: .ipv4(let address), port: _) = endpoint else { return nil }
         return address.rawValue.reduce(0) { $0 << 8 | UInt32($1) }
@@ -64,13 +75,36 @@ final class ShareServer {
         connections.values.filter { $0.eventToken == token }
     }
 
-    private func startListener(completion: @escaping (Result<UInt16, Error>) -> Void) {
-        var delivered = false
-        let deliver: (Result<UInt16, Error>) -> Void = { result in
-            guard !delivered else { return }
-            delivered = true
-            DispatchQueue.main.async { completion(result) }
+    private func finishStart(_ result: Result<UInt16, Error>) {
+        guard let completion = startCompletion else { return }
+        startCompletion = nil
+        DispatchQueue.main.async { completion(result) }
+    }
+
+    private func applyListenerState(_ state: NWListener.State) {
+        switch state {
+        case .ready:
+            guard let port = listener?.port else { return }
+            isListening = true
+            finishStart(.success(port.rawValue))
+        case .waiting(let error), .failed(let error):
+            guard let current = listener else { return }
+            current.cancel()
+            listener = nil
+            if isListening {
+                DispatchQueue.main.async { [onListenerFailure] in onListenerFailure() }
+            } else {
+                finishStart(.failure(error))
+            }
+        case .cancelled:
+            finishStart(.failure(NWError.posix(.ECANCELED)))
+        default:
+            break
         }
+    }
+
+    private func startListener(completion: @escaping (Result<UInt16, Error>) -> Void) {
+        startCompletion = completion
         let parameters = NWParameters.tcp
         if let options = parameters.defaultProtocolStack.internetProtocol as? NWProtocolIP.Options {
             options.version = .v4
@@ -79,22 +113,11 @@ final class ShareServer {
         do {
             listener = try NWListener(using: parameters, on: .any)
         } catch {
-            deliver(.failure(error))
+            finishStart(.failure(error))
             return
         }
-        listener.stateUpdateHandler = { [weak self, weak listener] state in
-            switch state {
-            case .ready:
-                if let port = listener?.port { deliver(.success(port.rawValue)) }
-            case .failed(let error):
-                deliver(.failure(error))
-                listener?.cancel()
-                if let self, self.listener === listener { self.listener = nil }
-            case .cancelled:
-                deliver(.failure(NWError.posix(.ECANCELED)))
-            default:
-                break
-            }
+        listener.stateUpdateHandler = { [weak self] state in
+            self?.applyListenerState(state)
         }
         listener.newConnectionHandler = { [weak self] connection in
             guard let self else { return connection.cancel() }
@@ -121,6 +144,8 @@ final class ShareServer {
 }
 
 final class ShareConnection {
+    static let pieceSize = 65_536
+
     private let connection: NWConnection
     private let router: ShareRouter
     private let limits: ShareServer.Limits
@@ -191,7 +216,7 @@ final class ShareConnection {
                 respond(to: router.route(request))
             case .invalid:
                 headerTimer?.cancel()
-                send(HTTPResponse(status: 400).serialized(), final: true) { [weak self] in self?.close() }
+                sendInPieces(HTTPResponse(status: 400).serialized())
             case .incomplete:
                 if isComplete || error != nil { close() } else { receiveRequest() }
             }
@@ -201,7 +226,7 @@ final class ShareConnection {
     private func respond(to route: ShareRoute) {
         switch route {
         case .response(let response):
-            send(response.serialized(), final: true) { [weak self] in self?.close() }
+            sendInPieces(response.serialized())
         case .events(let token):
             eventToken = token
             var head = HTTPResponse.eventStreamHead()
@@ -228,13 +253,27 @@ final class ShareConnection {
         }
     }
 
-    private func send(_ data: Data, final: Bool = false, then next: @escaping () -> Void) {
+    private func sendInPieces(_ data: Data, from offset: Int = 0) {
+        let end = min(offset + ShareConnection.pieceSize, data.count)
+        let isLast = end == data.count
+        let piece = data.subdata(in: data.startIndex + offset..<data.startIndex + end)
+        send(piece, context: .defaultStream, isComplete: isLast) { [weak self] in
+            if isLast { self?.close() } else { self?.sendInPieces(data, from: end) }
+        }
+    }
+
+    private func send(
+        _ data: Data,
+        context: NWConnection.ContentContext = .defaultMessage,
+        isComplete: Bool = false,
+        then next: @escaping () -> Void
+    ) {
         guard !isClosed else { return }
         let timer = schedule(after: limits.sendTimeout) { [weak self] in self?.close() }
         connection.send(
             content: data,
-            contentContext: final ? .finalMessage : .defaultMessage,
-            isComplete: final,
+            contentContext: context,
+            isComplete: isComplete,
             completion: .contentProcessed { [weak self] error in
                 timer.cancel()
                 guard let self, !isClosed else { return }

@@ -32,7 +32,7 @@ final class ShareController {
     private let assets: ShareAssets
     private let sourceFilter: ((UInt32) -> Bool)?
     private let registry = ShareRegistry()
-    private var server: ShareServer?
+    private(set) var server: ShareServer?
     private var port: UInt16?
     private var pending: [PendingShare] = []
 
@@ -48,7 +48,9 @@ final class ShareController {
         let resolved = WindowManager.resolvePath(path)
         guard isOpen(resolved) else { return completion(.failure(.notOpen)) }
         guard let host = hostProvider() else { return completion(.failure(.noNetwork)) }
-        guard let canonical = SharedDocumentReader.canonicalPath(of: resolved) else {
+        guard let canonical = SharedDocumentReader.canonicalPath(of: resolved),
+              let data = SharedDocumentReader.read(path: resolved, canonicalPath: canonical),
+              String(data: data, encoding: .utf8) != nil else {
             return completion(.failure(.unreadable))
         }
         let isNew = registry.entry(forPath: resolved) == nil
@@ -95,7 +97,15 @@ final class ShareController {
     private func startServerIfNeeded() {
         guard server == nil else { return }
         let router = ShareRouter(registry: registry, assets: assets)
-        let server = sourceFilter.map { ShareServer(router: router, sourceFilter: $0) } ?? ShareServer(router: router)
+        weak var created: ShareServer?
+        let onListenerFailure = { [weak self] in
+            guard let self, let created, self.server === created else { return }
+            listenerFailed()
+        }
+        let server = sourceFilter.map {
+            ShareServer(router: router, sourceFilter: $0, onListenerFailure: onListenerFailure)
+        } ?? ShareServer(router: router, onListenerFailure: onListenerFailure)
+        created = server
         self.server = server
         server.start { [weak self, weak server] result in
             guard let self, let server, self.server === server else { return }
@@ -118,7 +128,8 @@ final class ShareController {
         pending.removeAll()
         server?.stop()
         server = nil
-        let removed = waiting.compactMap { registry.unshare(path: $0.path) }
+        port = nil
+        let removed = registry.unshareAll()
         waiting.forEach { $0.completion(.failure(.listenerFailed)) }
         if !removed.isEmpty { postChange() }
     }

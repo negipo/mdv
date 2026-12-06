@@ -32,7 +32,7 @@ enum LocalNetwork {
     }
 
     static func usableInterfaces(_ interfaces: [IPv4Interface]) -> [IPv4Interface] {
-        interfaces.filter { $0.name.hasPrefix("en") && isPrivate($0.address) }
+        interfaces.filter { $0.name.hasPrefix("en") && isPrivate($0.address) && $0.netmask != 0 }
     }
 
     static func isAllowedSource(_ address: UInt32, interfaces: [IPv4Interface]) -> Bool {

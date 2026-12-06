@@ -3,6 +3,7 @@ import XCTest
 
 final class ShareRouterTests: XCTestCase {
     private var root: URL!
+    private var assetsDirectory: URL!
     private var registry: ShareRegistry!
     private var router: ShareRouter!
     private var docPath: String!
@@ -11,7 +12,7 @@ final class ShareRouterTests: XCTestCase {
     override func setUpWithError() throws {
         try super.setUpWithError()
         root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let assetsDirectory = root.appendingPathComponent("assets")
+        assetsDirectory = root.appendingPathComponent("assets")
         try FileManager.default.createDirectory(at: assetsDirectory, withIntermediateDirectories: true)
         let assets: [String: String] = [
             "share.html": "<html>page</html>",
@@ -106,6 +107,34 @@ final class ShareRouterTests: XCTestCase {
         let font = try XCTUnwrap(response("/d/\(token!)/KaTeX_Main-Regular.woff2"))
         XCTAssertEqual(font.status, 200)
         XCTAssertEqual(font.headers["Content-Type"], "font/woff2")
+    }
+
+    // 資産にはprivateで1日のCache-Controlが付き、gzがなければContent-Encodingは付かない
+    func testAssetsCarryCacheControl() throws {
+        for name in ["share.js", "style.css", "KaTeX_Main-Regular.woff2"] {
+            let asset = try XCTUnwrap(response("/d/\(token!)/\(name)"))
+            XCTAssertEqual(asset.status, 200, name)
+            XCTAssertEqual(asset.headers["Cache-Control"], "private, max-age=86400", name)
+            XCTAssertNil(asset.headers["Content-Encoding"], name)
+        }
+    }
+
+    // share.js.gzがあれば、share.jsの要求にgzの中身をContent-Encoding: gzipで返す
+    func testCompressedAssetIsPreferred() throws {
+        let compressed = Data([0x1F, 0x8B, 0x08, 0x00, 0x01, 0x02])
+        try compressed.write(to: assetsDirectory.appendingPathComponent("share.js.gz"))
+        let script = try XCTUnwrap(response("/d/\(token!)/share.js"))
+        XCTAssertEqual(script.status, 200)
+        XCTAssertEqual(script.headers["Content-Encoding"], "gzip")
+        XCTAssertEqual(script.headers["Content-Type"], "text/javascript; charset=utf-8")
+        XCTAssertEqual(script.headers["Cache-Control"], "private, max-age=86400")
+        XCTAssertEqual(script.body, compressed)
+    }
+
+    // share.js.gzそのものの要求は、ファイルがあっても404
+    func testCompressedAssetNameIsNotFound() throws {
+        try Data([0x1F, 0x8B]).write(to: assetsDirectory.appendingPathComponent("share.js.gz"))
+        XCTAssertEqual(router.route(request("/d/\(token!)/share.js.gz")), .response(.notFound))
     }
 
     // 経路の表にない要求はすべて404

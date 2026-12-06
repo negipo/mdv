@@ -33,6 +33,16 @@ final class ShareRegistry {
         return entry
     }
 
+    @discardableResult
+    func unshareAll() -> [Entry] {
+        lock.lock()
+        defer { lock.unlock() }
+        let removed = Array(entriesByPath.values)
+        entriesByPath.removeAll()
+        pathsByToken.removeAll()
+        return removed
+    }
+
     func entry(forPath path: String) -> Entry? {
         lock.lock()
         defer { lock.unlock() }

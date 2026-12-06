@@ -228,6 +228,50 @@ final class ShareControllerTests: XCTestCase {
         XCTAssertFalse(controller.isShared(path: missingPath))
     }
 
+    // UTF-8でない文書は.unreadableで、共有されない
+    func testNonUTF8FileFails() throws {
+        let binaryPath = root.appendingPathComponent("binary.md").path
+        try Data([0xFF, 0xFE]).write(to: URL(fileURLWithPath: binaryPath))
+        openPaths.insert(WindowManager.resolvePath(binaryPath))
+        XCTAssertEqual(shareResult(binaryPath), .failure(.unreadable))
+        XCTAssertFalse(controller.isShared(path: binaryPath))
+    }
+
+    // FIFOは止まらずに.unreadableで答え、共有されない
+    func testFIFOFailsWithoutHanging() {
+        let fifoPath = root.appendingPathComponent("pipe.md").path
+        XCTAssertEqual(mkfifo(fifoPath, 0o600), 0)
+        openPaths.insert(WindowManager.resolvePath(fifoPath))
+        XCTAssertEqual(shareResult(fifoPath), .failure(.unreadable))
+        XCTAssertFalse(controller.isShared(path: fifoPath))
+    }
+
+    // 待ち受けが動き出したあとに失敗すると、すべての共有が終わって通知が1回出て、次のshareは新しいURLになる
+    func testListenerFailureEndsAllShares() throws {
+        let first = shareSync(docPath)
+        _ = shareSync(otherPath)
+        var count = 0
+        let notified = expectation(description: "change posted")
+        let observer = NotificationCenter.default.addObserver(
+            forName: ShareController.didChangeNotification, object: controller, queue: nil
+        ) { _ in
+            count += 1
+            notified.fulfill()
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        let server = try XCTUnwrap(controller.server)
+        server.listenerStateDidChange(.failed(.posix(.ENETDOWN)))
+        wait(for: [notified], timeout: 10)
+        XCTAssertEqual(count, 1)
+        XCTAssertFalse(controller.isShared(path: docPath))
+        XCTAssertFalse(controller.isShared(path: otherPath))
+        XCTAssertNil(controller.url(forPath: docPath))
+        NotificationCenter.default.removeObserver(observer)
+        let second = shareSync(docPath)
+        XCTAssertNotEqual(first, second)
+        XCTAssertEqual(fetch(second.appendingPathComponent("doc")).status, 200)
+    }
+
     // shareとunshareでそれぞれ通知が1回出て、共有中でないパスのunshareや再共有では出ない
     func testChangeNotifications() {
         var count = 0

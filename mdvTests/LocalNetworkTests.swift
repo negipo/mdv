@@ -32,6 +32,16 @@ final class LocalNetworkTests: XCTestCase {
         XCTAssertNil(LocalNetwork.shareHost(localHostName: nil, primaryInterfaceName: "en0", interfaces: [en0]))
     }
 
+    // ネットマスクが0のインタフェースは使わず、ループバック以外を受け付けず共有ホストも作れない
+    func testZeroNetmaskInterfaceIsIgnored() {
+        let en0 = iface("en0", "192.168.1.23", "0.0.0.0")
+        XCTAssertFalse(LocalNetwork.isAllowedSource(ip("192.168.1.99"), interfaces: [en0]))
+        XCTAssertFalse(LocalNetwork.isAllowedSource(ip("8.8.8.8"), interfaces: [en0]))
+        XCTAssertTrue(LocalNetwork.isAllowedSource(ip("127.0.0.1"), interfaces: [en0]))
+        XCTAssertEqual(LocalNetwork.usableInterfaces([en0]), [])
+        XCTAssertNil(LocalNetwork.shareHost(localHostName: "my-mac", primaryInterfaceName: "en0", interfaces: [en0]))
+    }
+
     // ローカルホスト名があれば.localを付けて返す
     func testShareHostUsesLocalHostName() {
         let en0 = iface("en0", "192.168.1.23")

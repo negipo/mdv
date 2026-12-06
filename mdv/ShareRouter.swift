@@ -33,6 +33,7 @@ struct ShareRouter {
     static let pageContentSecurityPolicy =
         "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; " +
         "img-src https: http: data:; font-src 'self'"
+    static let assetCacheControl = "private, max-age=86400"
 
     let registry: ShareRegistry
     let assets: ShareAssets
@@ -92,7 +93,16 @@ struct ShareRouter {
     }
 
     private func asset(named name: String) -> HTTPResponse {
-        guard ShareAssets.isAllowedName(name), let body = assets.data(named: name) else { return .notFound }
-        return HTTPResponse(status: 200, headers: ["Content-Type": ShareAssets.contentType(forName: name)], body: body)
+        guard ShareAssets.isAllowedName(name) else { return .notFound }
+        var headers = [
+            "Content-Type": ShareAssets.contentType(forName: name),
+            "Cache-Control": ShareRouter.assetCacheControl
+        ]
+        if let compressed = assets.data(named: name + ".gz") {
+            headers["Content-Encoding"] = "gzip"
+            return HTTPResponse(status: 200, headers: headers, body: compressed)
+        }
+        guard let body = assets.data(named: name) else { return .notFound }
+        return HTTPResponse(status: 200, headers: headers, body: body)
     }
 }

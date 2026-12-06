@@ -115,9 +115,11 @@ final class ShareServerTests: XCTestCase {
 
     private func startServer(
         limits: ShareServer.Limits = ShareServer.Limits(),
-        sourceFilter: @escaping (UInt32) -> Bool = { _ in true }
+        sourceFilter: @escaping (UInt32) -> Bool = { _ in true },
+        onListenerFailure: @escaping () -> Void = {}
     ) throws -> UInt16 {
-        let server = ShareServer(router: router, limits: limits, sourceFilter: sourceFilter)
+        let server = ShareServer(
+            router: router, limits: limits, sourceFilter: sourceFilter, onListenerFailure: onListenerFailure)
         self.server = server
         let started = expectation(description: "started")
         var result: Result<UInt16, Error>?
@@ -198,10 +200,10 @@ final class ShareServerTests: XCTestCase {
 
     // ヘッダが上限を超えると切る
     func testOversizedHeaderIsRejected() throws {
-        let port = try startServer()
+        let port = try startServer(limits: ShareServer.Limits(headerTimeout: 60))
         let client = connect(port)
         client.send("GET / HTTP/1.1\r\nX-Pad: " + String(repeating: "a", count: 9000))
-        wait(for: [client.closedExpectation()], timeout: 10)
+        wait(for: [client.closedExpectation()], timeout: 3)
         let text = client.text
         XCTAssertTrue(text.isEmpty || text.hasPrefix("HTTP/1.1 400 "), text)
     }
@@ -290,6 +292,56 @@ final class ShareServerTests: XCTestCase {
             return !probe.connected
         }
         XCTAssertTrue(refused)
+    }
+
+    // 接続元のIPv4アドレスを32ビットの値にし、IPv4でなければnilにする
+    func testIPv4AddressOfEndpoint() throws {
+        let ipv4 = NWEndpoint.hostPort(host: .ipv4(try XCTUnwrap(IPv4Address("192.168.1.2"))), port: 80)
+        XCTAssertEqual(ShareServer.ipv4Address(of: ipv4), 0xC0A8_0102)
+        XCTAssertNil(ShareServer.ipv4Address(of: .hostPort(host: .ipv6(.loopback), port: 80)))
+        XCTAssertNil(ShareServer.ipv4Address(of: .hostPort(host: .name("example.local", nil), port: 80)))
+    }
+
+    // 待ち受けが動き出したあとに失敗すると、持ち主にメインスレッドで1回だけ知らせ、ポートにつなげなくなる
+    func testListenerFailureAfterReadyNotifiesOwnerOnce() throws {
+        let failed = expectation(description: "owner notified")
+        let notifiedAgain = expectation(description: "owner notified again")
+        notifiedAgain.isInverted = true
+        var count = 0
+        let port = try startServer(onListenerFailure: {
+            XCTAssertTrue(Thread.isMainThread)
+            count += 1
+            if count == 1 { failed.fulfill() } else { notifiedAgain.fulfill() }
+        })
+        server?.listenerStateDidChange(.failed(.posix(.ENETDOWN)))
+        server?.listenerStateDidChange(.waiting(.posix(.ENETDOWN)))
+        wait(for: [failed], timeout: 10)
+        wait(for: [notifiedAgain], timeout: 0.5)
+        let refused = eventually {
+            let client = connect(port)
+            wait(for: [client.closedExpectation()], timeout: 10)
+            return !client.connected
+        }
+        XCTAssertTrue(refused)
+    }
+
+    // 待ち受けが動き出す前のwaitingは、開始の失敗として1回だけ答える
+    func testWaitingBeforeReadyFailsStartOnce() {
+        let server = ShareServer(router: router, sourceFilter: { _ in true })
+        self.server = server
+        let answered = expectation(description: "answered")
+        let answeredAgain = expectation(description: "answered again")
+        answeredAgain.isInverted = true
+        var results: [Result<UInt16, Error>] = []
+        server.start { result in
+            results.append(result)
+            if results.count == 1 { answered.fulfill() } else { answeredAgain.fulfill() }
+        }
+        server.listenerStateDidChange(.waiting(.posix(.ENETDOWN)))
+        wait(for: [answered], timeout: 10)
+        wait(for: [answeredAgain], timeout: 0.5)
+        guard case .failure(let error) = results.first else { return XCTFail("start should fail") }
+        XCTAssertEqual(error as? NWError, .posix(.ENETDOWN))
     }
 
     // stop後は同じポートにつなげない

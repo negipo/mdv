@@ -40,7 +40,7 @@ targets:
           - $(SRCROOT)/js/share-entry.ts
         outputFiles:
           - $(SRCROOT)/mdv/Resources/renderer.js
-          - $(SRCROOT)/mdv/Resources/share.js
+          - $(SRCROOT)/mdv/Resources/share.js.gz
     postBuildScripts:
       - name: Copy CLI wrapper
         script: |
