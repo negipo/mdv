@@ -1,4 +1,5 @@
-import { cpSync, globSync } from "node:fs";
+import { cpSync, globSync, rmSync } from "node:fs";
+import { gzipSync } from "node:zlib";
 import { build } from "esbuild";
 
 await build({
@@ -10,6 +11,22 @@ await build({
   sourcemap: true,
   target: "es2022",
 });
+
+const shareBundle = await build({
+  entryPoints: ["js/share-entry.ts"],
+  bundle: true,
+  write: false,
+  platform: "browser",
+  format: "iife",
+  minify: true,
+  sourcemap: false,
+  target: "es2022",
+});
+rmSync("mdv/Resources/share.js", { force: true });
+writeFileSync(
+  "mdv/Resources/share.js.gz",
+  gzipSync(shareBundle.outputFiles[0].contents, { level: 9 }),
+);
 
 const wasmFiles = globSync("node_modules/shiki/dist/*.wasm");
 for (const wasm of wasmFiles) {

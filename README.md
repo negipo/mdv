@@ -23,6 +23,7 @@ Useful as a preview tool for coding agents — add `mdv` to your AGENTS.md to le
 ### Integration
 - CLI tool (`mdv file.md`)
 - Live reload on file changes
+- Share on local network — `mdv --share file.md` prints a URL readable from other devices on the same network
 - Dark mode support
 - Send to App — paste path/content to any configured app (Cmd+S)
 
@@ -38,10 +39,29 @@ Open a Markdown file from the terminal:
 mdv README.md
 ```
 
+Share a rendered document with other devices on the same local network:
+
+```bash
+mdv --share README.md    # opens the file and prints a URL
+mdv --unshare README.md  # ends sharing
+```
+
+- Sharing also ends when the tab is closed, when File > Share on Local Network is unchecked, and when mdv quits.
+- The page updates by itself when the file changes.
+- Anyone on the same network who has the URL can read the document, and the connection is not encrypted.
+- Images referenced by local file paths are not shown on the shared page.
+- If the .local name does not resolve on your network, replace the host in the URL with the Mac's IP address.
+
 To let coding agents preview Markdown, add the following to your AGENTS.md:
 
 ```
 When you write a Markdown file, run `mdv <file>` to preview it.
+```
+
+To let agents hand a document to a user on another device, add:
+
+```
+When the user is on another device, run `mdv --share <file>` and give them the printed URL.
 ```
 
 ## Development

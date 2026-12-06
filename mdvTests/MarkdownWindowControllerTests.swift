@@ -105,4 +105,55 @@ final class MarkdownWindowControllerTests: XCTestCase {
         controller.openFile(path: tmpFile)
         XCTAssertEqual(controller.currentFilePath, tmpFile)
     }
+
+    // 題名は共有中なら末尾に Shared が付き、削除済みと両方なら削除済みの後に付く
+    func testDisplayTitle() {
+        XCTAssertEqual(MarkdownWindowController.displayTitle(fileName: "plan.md", isDeleted: false, isShared: true),
+                       "plan.md — Shared")
+        XCTAssertEqual(MarkdownWindowController.displayTitle(fileName: "plan.md", isDeleted: false, isShared: false),
+                       "plan.md")
+        XCTAssertEqual(MarkdownWindowController.displayTitle(fileName: "plan.md", isDeleted: true, isShared: true),
+                       "plan.md (削除済み) — Shared")
+    }
+
+    private func openSharedTestFile() throws -> (ShareController, String) {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try Data("<html></html>".utf8).write(to: root.appendingPathComponent("share.html"))
+        let path = root.appendingPathComponent("note.md").path
+        try Data("# Note".utf8).write(to: URL(fileURLWithPath: path))
+        let shareController = ShareController(
+            isOpen: { _ in true },
+            hostProvider: { "127.0.0.1" },
+            assets: ShareAssets(directory: root),
+            sourceFilter: { _ in true })
+        addTeardownBlock {
+            shareController.unshare(path: path)
+            try? FileManager.default.removeItem(at: root)
+        }
+        controller.shareController = shareController
+        controller.openFile(path: path)
+        let done = expectation(description: "share")
+        shareController.share(path: path) { _ in done.fulfill() }
+        wait(for: [done], timeout: 10)
+        return (shareController, path)
+    }
+
+    // 共有すると題名の末尾に Shared が付き、共有を終えると外れる
+    func testTitleShowsSharedWhileShared() throws {
+        let (shareController, path) = try openSharedTestFile()
+        XCTAssertTrue(controller.window?.title.hasSuffix(" — Shared") ?? false)
+
+        shareController.unshare(path: path)
+        XCTAssertEqual(controller.window?.title, "note.md")
+    }
+
+    // ウィンドウを閉じると共有が終わる
+    func testClosingWindowEndsShare() throws {
+        let (shareController, path) = try openSharedTestFile()
+        XCTAssertTrue(shareController.isShared(path: path))
+
+        controller.window?.close()
+        XCTAssertFalse(shareController.isShared(path: path))
+    }
 }

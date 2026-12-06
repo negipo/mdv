@@ -1,8 +1,92 @@
 #!/bin/bash
-APP_PATH="/Applications/mdv.app"
+APP_PATH="${MDV_APP_PATH:-/Applications/mdv.app}"
+SOCKET_PATH="${MDV_SOCKET_PATH:-$HOME/Library/Application Support/mdv/run/cli.sock}"
+OPEN_BIN="${MDV_OPEN_BIN:-/usr/bin/open}"
+SHARE_TIMEOUT="${MDV_SHARE_TIMEOUT:-10}"
+USAGE="usage: mdv [--share | --unshare] [file ...]"
 
-if [ $# -eq 0 ]; then
-  open "$APP_PATH"
-else
-  open -a "$APP_PATH" "$@"
+mode=""
+files=()
+for arg in "$@"; do
+  case "$arg" in
+    --share | --unshare)
+      if [ -n "$mode" ] && [ "$mode" != "$arg" ]; then
+        echo "$USAGE" >&2
+        exit 1
+      fi
+      mode="$arg"
+      ;;
+    *)
+      files+=("$arg")
+      ;;
+  esac
+done
+
+absolute_path() {
+  local dir
+  dir="$(CDPATH= cd -- "$(dirname -- "$1")" >/dev/null 2>&1 && pwd)" || return 1
+  echo "$dir/$(basename -- "$1")"
+}
+
+request() {
+  local endpoint="$1" path="$2"
+  curl -s --max-time 2 --unix-socket "$SOCKET_PATH" -G --data-urlencode "path=$path" \
+    -o "$BODY_FILE" -w '%{http_code}' "http://localhost/$endpoint" 2>/dev/null
+}
+
+if [ -z "$mode" ]; then
+  if [ ${#files[@]} -eq 0 ]; then
+    "$OPEN_BIN" "$APP_PATH"
+  else
+    "$OPEN_BIN" -a "$APP_PATH" "${files[@]}"
+  fi
+  exit
 fi
+
+if [ ${#files[@]} -eq 0 ]; then
+  echo "$USAGE" >&2
+  exit 1
+fi
+
+BODY_FILE="$(mktemp)"
+trap 'rm -f "$BODY_FILE"' EXIT
+
+if [ "$mode" = "--unshare" ]; then
+  for f in "${files[@]}"; do
+    path="$(absolute_path "$f")" || continue
+    request unshare "$path" >/dev/null
+  done
+  exit 0
+fi
+
+for f in "${files[@]}"; do
+  if [ ! -e "$f" ]; then
+    echo "mdv: $f: no such file" >&2
+    exit 1
+  fi
+done
+
+"$OPEN_BIN" -a "$APP_PATH" "${files[@]}"
+
+SECONDS=0
+for f in "${files[@]}"; do
+  path="$(absolute_path "$f")"
+  while true; do
+    status="$(request share "$path")"
+    case "$status" in
+      200)
+        cat "$BODY_FILE"
+        break
+        ;;
+      503)
+        echo "mdv: $(cat "$BODY_FILE")" >&2
+        exit 1
+        ;;
+    esac
+    if [ "$SECONDS" -ge "$SHARE_TIMEOUT" ]; then
+      echo "mdv: timed out waiting for mdv" >&2
+      exit 1
+    fi
+    sleep 0.2
+  done
+done
