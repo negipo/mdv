@@ -48,7 +48,9 @@ final class CLIScriptTests: XCTestCase {
         self.server = server
     }
 
-    private func runCLI(_ arguments: [String], timeout: String = "10", cwd: String? = nil) throws -> Result {
+    private func runCLI(
+        _ arguments: [String], timeout: String = "10", cwd: String? = nil, extraEnvironment: [String: String] = [:]
+    ) throws -> Result {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: Bundle.main.resourcePath! + "/bin/mdv")
         process.arguments = arguments
@@ -60,7 +62,7 @@ final class CLIScriptTests: XCTestCase {
             "MDV_SOCKET_PATH": socketPath,
             "MDV_OPEN_BIN": openBinPath,
             "MDV_SHARE_TIMEOUT": timeout
-        ]
+        ].merging(extraEnvironment) { _, extra in extra }
         let out = Pipe()
         let err = Pipe()
         process.standardOutput = out
@@ -167,6 +169,27 @@ final class CLIScriptTests: XCTestCase {
         XCTAssertEqual(result.stdout, "http://h/\n")
         XCTAssertEqual(result.status, 0)
         XCTAssertEqual(commands, [.share(path: absolute)])
+    }
+
+    // CDPATHが設定されていても、相対パスを正しい絶対パスにしてhandlerへ渡す
+    func testRelativePathIgnoresCDPATH() throws {
+        let absolute = directory + "/sub/x.md"
+        FileManager.default.createFile(atPath: absolute, contents: Data("# x".utf8))
+        serve { _, reply in reply(.init(status: 200, body: "http://h/\n")) }
+        let result = try runCLI(["--share", "sub/x.md"], extraEnvironment: ["CDPATH": directory])
+        XCTAssertEqual(result.stdout, "http://h/\n")
+        XCTAssertEqual(result.status, 0)
+        XCTAssertEqual(commands, [.share(path: absolute)])
+    }
+
+    // ディレクトリがない--unshareは何も出さず終了コード0で、handlerを呼ばない
+    func testUnshareMissingDirectoryIsSilent() throws {
+        serve { _, reply in reply(.init(status: 200, body: "")) }
+        let result = try runCLI(["--unshare", "missing-dir/a.md"])
+        XCTAssertEqual(result.stdout, "")
+        XCTAssertEqual(result.stderr, "")
+        XCTAssertEqual(result.status, 0)
+        XCTAssertEqual(commands, [])
     }
 
     // ファイルなしの--shareと--share --unshareは使い方のエラー

@@ -23,7 +23,9 @@ for arg in "$@"; do
 done
 
 absolute_path() {
-  echo "$(cd "$(dirname -- "$1")" && pwd)/$(basename -- "$1")"
+  local dir
+  dir="$(CDPATH= cd -- "$(dirname -- "$1")" >/dev/null 2>&1 && pwd)" || return 1
+  echo "$dir/$(basename -- "$1")"
 }
 
 request() {
@@ -51,7 +53,8 @@ trap 'rm -f "$BODY_FILE"' EXIT
 
 if [ "$mode" = "--unshare" ]; then
   for f in "${files[@]}"; do
-    request unshare "$(absolute_path "$f")" >/dev/null
+    path="$(absolute_path "$f")" || continue
+    request unshare "$path" >/dev/null
   done
   exit 0
 fi
