@@ -50,6 +50,7 @@ mdv --unshare README.md  # ends sharing
 - The page updates by itself when the file changes.
 - Anyone on the same network who has the URL can read the document, and the connection is not encrypted.
 - Images referenced by local file paths are not shown on the shared page.
+- If the .local name does not resolve on your network, replace the host in the URL with the Mac's IP address.
 
 To let coding agents preview Markdown, add the following to your AGENTS.md:
 
