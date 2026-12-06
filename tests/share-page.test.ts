@@ -97,7 +97,45 @@ describe("fetchDoc", () => {
     const fetchFn = vi.fn().mockResolvedValue(response(200, doc));
     expect(await fetchDoc(fetchFn)).toEqual({ kind: "ok", doc });
     expect(fetchFn.mock.calls[0][0]).toBe("doc");
-    expect(fetchFn.mock.calls[0][1]).toEqual({ cache: "no-store" });
+    expect(fetchFn.mock.calls[0][1]).toEqual({
+      cache: "no-store",
+      signal: expect.any(AbortSignal),
+    });
+  });
+
+  // 応答しない取得は10000ms後に中止してerrorにする
+  it("終わらない取得を10000ms後に中止してerrorを返す", async () => {
+    vi.useFakeTimers();
+    try {
+      const fetchFn = vi.fn().mockReturnValue(new Promise<Response>(() => {}));
+      let settled: unknown = null;
+      const pending = fetchDoc(fetchFn).then((result) => {
+        settled = result;
+        return result;
+      });
+      await vi.advanceTimersByTimeAsync(9999);
+      expect(settled).toBeNull();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await pending).toEqual({ kind: "error" });
+      expect((fetchFn.mock.calls[0][1] as RequestInit).signal?.aborted).toBe(
+        true,
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // 期限内に終わった取得はタイマーを残さない
+  it("期限内に終わった取得はタイマーを残さない", async () => {
+    vi.useFakeTimers();
+    try {
+      const doc = { name: "p.md", markdown: "# A" };
+      const fetchFn = vi.fn().mockResolvedValue(response(200, doc));
+      expect(await fetchDoc(fetchFn)).toEqual({ kind: "ok", doc });
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   // 404は共有終了

@@ -11,11 +11,14 @@ export type FetchResult =
   | { kind: "gone" }
   | { kind: "error" };
 
-export async function fetchDoc(
-  fetchFn: typeof fetch = fetch,
+const FETCH_TIMEOUT_MS = 10_000;
+
+async function requestDoc(
+  fetchFn: typeof fetch,
+  signal: AbortSignal,
 ): Promise<FetchResult> {
   try {
-    const response = await fetchFn("doc", { cache: "no-store" });
+    const response = await fetchFn("doc", { cache: "no-store", signal });
     if (response.status === 404) {
       return { kind: "gone" };
     }
@@ -25,6 +28,27 @@ export async function fetchDoc(
     return { kind: "ok", doc: (await response.json()) as SharedDoc };
   } catch {
     return { kind: "error" };
+  }
+}
+
+export async function fetchDoc(
+  fetchFn: typeof fetch = fetch,
+): Promise<FetchResult> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timedOut = new Promise<FetchResult>((resolve) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      resolve({ kind: "error" });
+    }, FETCH_TIMEOUT_MS);
+  });
+  try {
+    return await Promise.race([
+      requestDoc(fetchFn, controller.signal),
+      timedOut,
+    ]);
+  } finally {
+    clearTimeout(timer);
   }
 }
 
