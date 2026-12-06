@@ -31,7 +31,7 @@ class WindowManager {
     }
 
     func openOrFocus(filePath: String) {
-        let resolved = URL(fileURLWithPath: filePath).resolvingSymlinksInPath().path
+        let resolved = WindowManager.resolvePath(filePath)
 
         guard FileManager.default.fileExists(atPath: resolved) else {
             let alert = NSAlert()
@@ -69,6 +69,14 @@ class WindowManager {
         }
 
         NSApplication.shared.activate(ignoringOtherApps: true)
+    }
+
+    static func resolvePath(_ path: String) -> String {
+        URL(fileURLWithPath: path).resolvingSymlinksInPath().path
+    }
+
+    func isOpen(path: String) -> Bool {
+        controllers[path] != nil
     }
 
     func reopenLastClosed() {
