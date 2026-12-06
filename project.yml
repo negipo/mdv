@@ -35,8 +35,12 @@ targets:
         inputFiles:
           - $(SRCROOT)/js/renderer.ts
           - $(SRCROOT)/js/markdown.ts
+          - $(SRCROOT)/js/render-core.ts
+          - $(SRCROOT)/js/share-page.ts
+          - $(SRCROOT)/js/share-entry.ts
         outputFiles:
           - $(SRCROOT)/mdv/Resources/renderer.js
+          - $(SRCROOT)/mdv/Resources/share.js
     postBuildScripts:
       - name: Copy CLI wrapper
         script: |

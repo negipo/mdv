@@ -1,0 +1,149 @@
+import { initHighlighter } from "./markdown";
+import { applyRenderTheme, renderToFragment, runMermaid } from "./render-core";
+
+export interface SharedDoc {
+  name: string;
+  markdown: string;
+}
+
+export type FetchResult =
+  | { kind: "ok"; doc: SharedDoc }
+  | { kind: "gone" }
+  | { kind: "error" };
+
+export async function fetchDoc(
+  fetchFn: typeof fetch = fetch,
+): Promise<FetchResult> {
+  try {
+    const response = await fetchFn("doc", { cache: "no-store" });
+    if (response.status === 404) {
+      return { kind: "gone" };
+    }
+    if (response.status !== 200) {
+      return { kind: "error" };
+    }
+    return { kind: "ok", doc: (await response.json()) as SharedDoc };
+  } catch {
+    return { kind: "error" };
+  }
+}
+
+const REMOTE_IMAGE = /^(https?:|data:)/i;
+const REMOTE_LINK = /^https?:/i;
+
+export function neutralizeLocalReferences(root: ParentNode): void {
+  for (const img of root.querySelectorAll("img")) {
+    if (REMOTE_IMAGE.test(img.getAttribute("src") ?? "")) {
+      continue;
+    }
+    const span = document.createElement("span");
+    span.className = "local-image";
+    span.textContent = img.getAttribute("alt") || "image";
+    img.replaceWith(span);
+  }
+
+  for (const a of root.querySelectorAll("a[href]")) {
+    const href = a.getAttribute("href") ?? "";
+    if (REMOTE_LINK.test(href)) {
+      a.setAttribute("target", "_blank");
+      a.setAttribute("rel", "noopener noreferrer");
+    } else if (!href.startsWith("#")) {
+      a.replaceWith(...a.childNodes);
+    }
+  }
+}
+
+export async function showDocument(
+  container: HTMLElement,
+  doc: SharedDoc,
+): Promise<void> {
+  const fragment = renderToFragment(doc.markdown);
+  neutralizeLocalReferences(fragment);
+  container.replaceChildren(fragment);
+  document.title = doc.name;
+  await runMermaid(container);
+}
+
+export function showGone(container: HTMLElement): void {
+  const p = document.createElement("p");
+  p.className = "share-gone";
+  p.textContent = "This document is no longer shared.";
+  container.replaceChildren(p);
+}
+
+export function start(): void {
+  const container = document.getElementById("content") as HTMLElement;
+  const darkQuery = matchMedia("(prefers-color-scheme: dark)");
+  let lastDoc: SharedDoc | null = null;
+  let fetching = false;
+  let refetchRequested = false;
+  let gone = false;
+  let source: EventSource | null = null;
+
+  const applyTheme = () => {
+    const theme = darkQuery.matches ? "dark" : "light";
+    document.documentElement.dataset.theme = theme;
+    applyRenderTheme(theme);
+  };
+
+  const refresh = async () => {
+    if (gone) {
+      return;
+    }
+    if (fetching) {
+      refetchRequested = true;
+      return;
+    }
+    fetching = true;
+    try {
+      const result = await fetchDoc();
+      if (result.kind === "ok") {
+        const changed =
+          lastDoc?.name !== result.doc.name ||
+          lastDoc?.markdown !== result.doc.markdown;
+        if (changed) {
+          lastDoc = result.doc;
+          await showDocument(container, result.doc);
+        }
+      } else if (result.kind === "gone") {
+        gone = true;
+        source?.close();
+        showGone(container);
+      }
+    } finally {
+      fetching = false;
+    }
+    if (refetchRequested) {
+      refetchRequested = false;
+      await refresh();
+    }
+  };
+
+  applyTheme();
+  darkQuery.addEventListener("change", async () => {
+    applyTheme();
+    if (lastDoc && !gone) {
+      await showDocument(container, lastDoc);
+    }
+  });
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") {
+      void refresh();
+    }
+  });
+
+  const connect = async () => {
+    try {
+      await initHighlighter();
+    } catch {}
+    await refresh();
+    if (gone) {
+      return;
+    }
+    source = new EventSource("events");
+    source.addEventListener("open", () => void refresh());
+    source.addEventListener("change", () => void refresh());
+  };
+  void connect();
+}

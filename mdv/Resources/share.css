@@ -1,0 +1,29 @@
+html, body {
+  overflow-x: hidden;
+}
+
+#content {
+  padding: 1rem;
+  overflow-wrap: anywhere;
+}
+
+#content table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+#content pre.mermaid svg {
+  max-width: 100%;
+  height: auto;
+}
+
+.local-image,
+.share-gone {
+  color: var(--text-color);
+  opacity: 0.6;
+}
+
+.local-image {
+  font-style: italic;
+}
