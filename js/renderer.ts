@@ -1,9 +1,8 @@
-import DOMPurify from "dompurify";
-import mermaid from "mermaid";
 import { getContextMenuInfo, setupContextMenu } from "./context-menu";
 import { attachCopyButtons } from "./copy-button";
 import { setupKeybindings } from "./keybindings";
-import { initHighlighter, renderMarkdown, setShikiTheme } from "./markdown";
+import { initHighlighter } from "./markdown";
+import { applyRenderTheme, renderToFragment, runMermaid } from "./render-core";
 import { SearchManager } from "./search";
 import { TocManager } from "./toc";
 import { toggleWideContent } from "./wide-content";
@@ -33,8 +32,6 @@ declare global {
     };
   }
 }
-
-mermaid.initialize({ startOnLoad: false, theme: "default" });
 
 const contentEl = document.getElementById("content") as HTMLElement;
 
@@ -306,22 +303,14 @@ function resolveLinkPaths(container: HTMLElement, basePath: string) {
 }
 
 async function renderContent(markdown: string, basePath?: string) {
-  const html = renderMarkdown(markdown);
-  contentEl.innerHTML = DOMPurify.sanitize(html);
-
-  for (const a of contentEl.querySelectorAll("a:not([href]), a[href='']")) {
-    a.replaceWith(a.textContent ?? "");
-  }
+  contentEl.replaceChildren(renderToFragment(markdown));
 
   if (basePath) {
     resolveImagePaths(contentEl, basePath);
     resolveLinkPaths(contentEl, basePath);
   }
 
-  const mermaidEls = contentEl.querySelectorAll<HTMLElement>("pre.mermaid");
-  if (mermaidEls.length > 0) {
-    await mermaid.run({ nodes: mermaidEls });
-  }
+  await runMermaid(contentEl);
   attachMermaidClickHandlers();
   tocManager.update();
   attachCopyButtons(contentEl);
@@ -339,14 +328,7 @@ window.updateMarkdown = (markdown: string, basePath?: string) => {
 export function setTheme(theme: "light" | "dark"): void {
   document.documentElement.dataset.theme = theme;
 
-  const shikiTheme =
-    theme === "dark" ? "github-dark-default" : "github-light-default";
-  setShikiTheme(shikiTheme);
-
-  mermaid.initialize({
-    startOnLoad: false,
-    theme: theme === "dark" ? "dark" : "default",
-  });
+  applyRenderTheme(theme);
 
   if (lastMarkdown) {
     renderContent(lastMarkdown, lastBasePath).catch(console.error);
