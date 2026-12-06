@@ -132,10 +132,43 @@ final class HTTPMessageTests: XCTestCase {
         XCTAssertFalse(text.contains("Content-Length: 99"))
     }
 
-    // 同じ応答は同じ並びで出力される
-    func testSerializationIsDeterministic() {
+    // ヘッダは名前の昇順で出力される
+    func testSerializationOrdersHeadersByName() {
         let response = HTTPResponse(status: 200, headers: ["B": "1", "A": "2", "C": "3"])
-        XCTAssertEqual(response.serialized(), response.serialized())
+        let expected = "HTTP/1.1 200 OK\r\nA: 2\r\nB: 1\r\nC: 3\r\nConnection: close\r\nContent-Length: 0\r\n"
+            + "Referrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff\r\n\r\n"
+        XCTAssertEqual(string(response.serialized()), expected)
+    }
+
+    // 固定のヘッダは呼び出し側の指定を大文字小文字によらず上書きする
+    func testForcedHeadersOverrideCaseInsensitively() {
+        let response = HTTPResponse(
+            status: 200,
+            headers: ["connection": "keep-alive", "referrer-policy": "unsafe-url", "content-length": "999"],
+            body: Data("ab".utf8)
+        )
+        let text = string(response.serialized())
+        XCTAssertEqual(text.lowercased().components(separatedBy: "connection:").count - 1, 1)
+        XCTAssertEqual(text.lowercased().components(separatedBy: "referrer-policy:").count - 1, 1)
+        XCTAssertEqual(text.lowercased().components(separatedBy: "content-length:").count - 1, 1)
+        XCTAssertTrue(text.contains("Connection: close\r\n"))
+        XCTAssertTrue(text.contains("Referrer-Policy: no-referrer\r\n"))
+        XCTAssertTrue(text.contains("Content-Length: 2\r\n"))
+        XCTAssertFalse(text.contains("keep-alive"))
+        XCTAssertFalse(text.contains("unsafe-url"))
+    }
+
+    // 名前や値にCRかLFを含むヘッダは出力されない
+    func testHeadersWithLineBreaksAreDropped() {
+        let response = HTTPResponse(
+            status: 301,
+            headers: ["Location": "/d/x/\r\nSet-Cookie: a=b", "X-Ok": "1", "X-Bad\n": "v"]
+        )
+        let text = string(response.serialized())
+        XCTAssertFalse(text.contains("Set-Cookie"))
+        XCTAssertFalse(text.contains("Location"))
+        XCTAssertFalse(text.contains("X-Bad"))
+        XCTAssertTrue(text.contains("X-Ok: 1\r\n"))
     }
 
     // notFoundは404で本文がない

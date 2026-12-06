@@ -108,7 +108,10 @@ struct HTTPResponse: Equatable {
     }
 
     func serialized() -> Data {
-        var merged = headers.filter { $0.key.caseInsensitiveCompare("Content-Length") != .orderedSame }
+        let forcedNames = ["content-length", "connection"] + HTTPResponse.commonHeaders.keys.map { $0.lowercased() }
+        var merged = headers.filter { name, value in
+            !forcedNames.contains(name.lowercased()) && HTTPResponse.isSafeHeader(name: name, value: value)
+        }
         merged.merge(HTTPResponse.commonHeaders) { _, common in common }
         merged["Content-Length"] = String(body.count)
         merged["Connection"] = "close"
@@ -122,6 +125,11 @@ struct HTTPResponse: Equatable {
         headers["Content-Type"] = "text/event-stream"
         headers["Cache-Control"] = "no-store"
         return head(status: 200, headers: headers)
+    }
+
+    private static func isSafeHeader(name: String, value: String) -> Bool {
+        let forbidden = CharacterSet(charactersIn: "\r\n")
+        return name.rangeOfCharacter(from: forbidden) == nil && value.rangeOfCharacter(from: forbidden) == nil
     }
 
     private static func head(status: Int, headers: [String: String]) -> Data {
