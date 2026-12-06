@@ -4,14 +4,14 @@ enum SharedDocumentReader {
     static let maxBytes = 32 * 1024 * 1024
 
     static func canonicalPath(of path: String) -> String? {
-        let descriptor = open(path, O_RDONLY)
+        let descriptor = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC)
         guard descriptor >= 0 else { return nil }
         defer { close(descriptor) }
         return resolvedPath(of: descriptor)
     }
 
     static func read(path: String, canonicalPath: String, maxBytes: Int = SharedDocumentReader.maxBytes) -> Data? {
-        let descriptor = open(path, O_RDONLY | O_NOFOLLOW)
+        let descriptor = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
         guard descriptor >= 0 else { return nil }
         defer { close(descriptor) }
         guard resolvedPath(of: descriptor) == canonicalPath else { return nil }

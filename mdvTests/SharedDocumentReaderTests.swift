@@ -36,24 +36,42 @@ final class SharedDocumentReaderTests: XCTestCase {
         XCTAssertEqual(data.flatMap { String(data: $0, encoding: .utf8) }, "hello")
     }
 
+    private func readText(_ doc: (path: String, canonical: String)) -> String? {
+        SharedDocumentReader.read(path: doc.path, canonicalPath: doc.canonical)
+            .flatMap { String(data: $0, encoding: .utf8) }
+    }
+
     // 共有後にファイルがシンボリックリンクに差し替えられるとnilを返す
-    func testSymlinkSwapReturnsNil() {
-        let doc = shared("secret-free")
+    func testSymlinkSwapReturnsNil() throws {
+        let doc = shared("before")
+        XCTAssertFalse(doc.canonical.isEmpty)
+        XCTAssertEqual(readText(doc), "before")
         write("other", to: path("other.md"))
-        try? FileManager.default.removeItem(atPath: doc.path)
-        try? FileManager.default.createSymbolicLink(atPath: doc.path, withDestinationPath: path("other.md"))
+        try FileManager.default.removeItem(atPath: doc.path)
+        try FileManager.default.createSymbolicLink(atPath: doc.path, withDestinationPath: path("other.md"))
         XCTAssertNil(SharedDocumentReader.read(path: doc.path, canonicalPath: doc.canonical))
     }
 
     // 共有後に親ディレクトリがシンボリックリンクに差し替えられるとnilを返す
-    func testParentDirectorySwapReturnsNil() {
-        try? FileManager.default.createDirectory(atPath: path("dir"), withIntermediateDirectories: true)
-        try? FileManager.default.createDirectory(atPath: path("elsewhere"), withIntermediateDirectories: true)
+    func testParentDirectorySwapReturnsNil() throws {
+        try FileManager.default.createDirectory(atPath: path("dir"), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(atPath: path("elsewhere"), withIntermediateDirectories: true)
         let doc = shared("original", name: "dir/doc.md")
+        XCTAssertFalse(doc.canonical.isEmpty)
+        XCTAssertEqual(readText(doc), "original")
         write("planted", to: path("elsewhere/doc.md"))
-        try? FileManager.default.removeItem(atPath: path("dir"))
-        try? FileManager.default.createSymbolicLink(atPath: path("dir"), withDestinationPath: path("elsewhere"))
+        try FileManager.default.removeItem(atPath: path("dir"))
+        try FileManager.default.createSymbolicLink(atPath: path("dir"), withDestinationPath: path("elsewhere"))
         XCTAssertNil(SharedDocumentReader.read(path: doc.path, canonicalPath: doc.canonical))
+    }
+
+    // FIFOに差し替えられても待たされずにnilを返す
+    func testFifoReturnsNilWithoutBlocking() {
+        let fifo = path("pipe")
+        XCTAssertEqual(mkfifo(fifo, 0o600), 0)
+        let canonical = SharedDocumentReader.canonicalPath(of: fifo)
+        XCTAssertNotNil(canonical)
+        XCTAssertNil(SharedDocumentReader.read(path: fifo, canonicalPath: canonical ?? ""))
     }
 
     // 名前の付け替えで保存し直されたファイルは新しい中身が返る
