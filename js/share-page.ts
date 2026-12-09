@@ -160,11 +160,14 @@ export function start(): void {
     }
   });
 
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") {
-      void refresh();
+  const closeEvents = () => {
+    source?.close();
+    source = null;
+    if (reopenTimer !== null) {
+      clearTimeout(reopenTimer);
+      reopenTimer = null;
     }
-  });
+  };
 
   const openEvents = () => {
     const current = new EventSource("events");
@@ -176,6 +179,7 @@ export function start(): void {
       await refresh();
       if (
         gone ||
+        source !== current ||
         reopenTimer !== null ||
         current.readyState !== EventSource.CLOSED
       ) {
@@ -190,12 +194,26 @@ export function start(): void {
     });
   };
 
+  let started = false;
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState !== "visible") {
+      closeEvents();
+      return;
+    }
+    void refresh();
+    if (started && !gone && source === null && reopenTimer === null) {
+      openEvents();
+    }
+  });
+
   const connect = async () => {
     try {
       await initHighlighter();
     } catch {}
     await refresh();
-    if (gone) {
+    started = true;
+    if (gone || document.visibilityState !== "visible") {
       return;
     }
     openEvents();

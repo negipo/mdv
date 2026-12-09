@@ -211,6 +211,18 @@ describe("start", () => {
 
   const docUrls = () => fetchMock.mock.calls.filter((c) => c[0] === "doc");
 
+  const setVisibility = (state: DocumentVisibilityState) => {
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      get: () => state,
+    });
+  };
+
+  const changeVisibility = (state: DocumentVisibilityState) => {
+    setVisibility(state);
+    document.dispatchEvent(new Event("visibilitychange"));
+  };
+
   beforeEach(() => {
     FakeEventSource.instances = [];
     renderControl.failNext = false;
@@ -240,6 +252,7 @@ describe("start", () => {
     for (const listener of visibilityListeners) {
       document.removeEventListener("visibilitychange", listener);
     }
+    Reflect.deleteProperty(document, "visibilityState");
     vi.useRealTimers();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
@@ -385,6 +398,94 @@ describe("start", () => {
     currentBody = () => response(503);
     start();
     await flush();
+    expect(FakeEventSource.instances.length).toBe(1);
+  });
+
+  // 裏に回ったタブは変更通知の接続を閉じる
+  it("hiddenになるとEventSourceを閉じる", async () => {
+    start();
+    await flush();
+    changeVisibility("hidden");
+    await flush();
+    expect(FakeEventSource.instances[0].close).toHaveBeenCalled();
+  });
+
+  // 前面に戻ったタブは変更通知の接続を開き直す
+  it("hiddenからvisibleに戻るとEventSourceを開き直す", async () => {
+    start();
+    await flush();
+    changeVisibility("hidden");
+    await flush();
+    changeVisibility("visible");
+    await flush();
+    expect(FakeEventSource.instances.length).toBe(2);
+    expect(FakeEventSource.instances[1].url).toBe("events");
+  });
+
+  // 接続中のまま前面に戻っても接続を増やさない
+  it("visibleのvisibilitychangeが続いてもEventSourceを増やさない", async () => {
+    start();
+    await flush();
+    changeVisibility("visible");
+    await flush();
+    expect(FakeEventSource.instances.length).toBe(1);
+  });
+
+  // 裏にいる間は再接続の予約を取り消す
+  it("CLOSEDのerrorのあとhiddenになると2000ms後も開き直さない", async () => {
+    start();
+    await flush();
+    vi.useFakeTimers();
+    FakeEventSource.instances[0].readyState = FakeEventSource.CLOSED;
+    FakeEventSource.instances[0].emit("error");
+    await flush();
+    changeVisibility("hidden");
+    vi.advanceTimersByTime(10000);
+    expect(FakeEventSource.instances.length).toBe(1);
+  });
+
+  // 共有終了後は前面に戻っても接続しない
+  it("共有終了後はvisibleに戻ってもEventSourceを開かない", async () => {
+    start();
+    await flush();
+    FakeEventSource.instances[0].emit("gone");
+    await flush();
+    changeVisibility("hidden");
+    changeVisibility("visible");
+    await flush();
+    expect(FakeEventSource.instances.length).toBe(1);
+  });
+
+  // 裏で開かれたタブは前面に来るまで接続しない
+  it("起動時にhiddenならEventSourceを開かずvisibleで開く", async () => {
+    setVisibility("hidden");
+    start();
+    await flush();
+    expect(docUrls().length).toBe(1);
+    expect(FakeEventSource.instances.length).toBe(0);
+    changeVisibility("visible");
+    await flush();
+    expect(FakeEventSource.instances.length).toBe(1);
+  });
+
+  // errorの再取得中に裏へ回ったら、取得後も再接続を予約しない
+  it("errorの再取得中にhiddenになると再接続しない", async () => {
+    start();
+    await flush();
+    let release: () => void = () => {};
+    fetchMock.mockImplementation(
+      () =>
+        new Promise<Response>((resolve) => {
+          release = () => resolve(response(503));
+        }),
+    );
+    FakeEventSource.instances[0].readyState = FakeEventSource.CLOSED;
+    FakeEventSource.instances[0].emit("error");
+    await flush();
+    changeVisibility("hidden");
+    vi.useFakeTimers();
+    release();
+    await vi.advanceTimersByTimeAsync(10000);
     expect(FakeEventSource.instances.length).toBe(1);
   });
 });
