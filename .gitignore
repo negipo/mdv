@@ -10,6 +10,8 @@ mdv-*.zip
 
 mdv/Resources/renderer.js
 mdv/Resources/renderer.js.map
+mdv/Resources/mermaid-image.js
+mdv/Resources/mermaid-image.js.map
 mdv/Resources/share.js
 mdv/Resources/share.js.gz
 mdv/Resources/*.wasm

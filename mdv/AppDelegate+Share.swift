@@ -91,6 +91,8 @@ extension AppDelegate {
         case .unshare(let path):
             ShareController.shared.unshare(path: path)
             reply(CLISocketServer.Reply(status: 200, body: ""))
+        case .renderMermaid(let path, let out):
+            renderMermaidReply(path: path, out: out, renderer: MermaidImageRenderer.shared, reply: reply)
         }
     }
 

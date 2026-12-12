@@ -38,9 +38,12 @@ targets:
           - $(SRCROOT)/js/render-core.ts
           - $(SRCROOT)/js/share-page.ts
           - $(SRCROOT)/js/share-entry.ts
+          - $(SRCROOT)/js/mermaid-image.ts
+          - $(SRCROOT)/js/mermaid-image-entry.ts
         outputFiles:
           - $(SRCROOT)/mdv/Resources/renderer.js
           - $(SRCROOT)/mdv/Resources/share.js.gz
+          - $(SRCROOT)/mdv/Resources/mermaid-image.js
     postBuildScripts:
       - name: Copy CLI wrapper
         script: |

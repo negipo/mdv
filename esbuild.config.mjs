@@ -12,6 +12,16 @@ await build({
   target: "es2022",
 });
 
+await build({
+  entryPoints: ["js/mermaid-image-entry.ts"],
+  bundle: true,
+  outfile: "mdv/Resources/mermaid-image.js",
+  platform: "browser",
+  format: "iife",
+  sourcemap: true,
+  target: "es2022",
+});
+
 const shareBundle = await build({
   entryPoints: ["js/share-entry.ts"],
   bundle: true,

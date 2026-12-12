@@ -1,0 +1,12 @@
+{
+  "name": "mdv",
+  "owner": { "name": "negipo" },
+  "description": "Claude Code plugins that come with mdv",
+  "plugins": [
+    {
+      "name": "mdv-mermaid",
+      "source": "./claude-plugin/mdv-mermaid",
+      "description": "Draws mermaid code blocks in Claude Code replies as images rendered by mdv"
+    }
+  ]
+}

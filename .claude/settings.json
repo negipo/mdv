@@ -15,8 +15,8 @@
         "hooks": [
           {
             "type": "command",
-            "if": "Bash(git commit*)",
-            "command": "npm run lint || exit 2"
+            "if": "Bash(git commit *)",
+            "command": "bash scripts/hooks/pre-tool-use-lint-on-commit.sh"
           }
         ]
       }
