@@ -18,8 +18,11 @@ At the prompt of a Claude Code session:
 From a shell:
 
 ```bash
-claude plugin install mdv-mermaid --marketplace negipo/mdv
+claude plugin marketplace add negipo/mdv
+claude plugin install mdv-mermaid@mdv
 ```
+
+Images appear when Claude Code runs in fullscreen mode (`"tui": "fullscreen"` in settings).
 
 ## How it works
 

@@ -70,6 +70,14 @@ To draw mermaid code blocks in Claude Code replies as images, install the mdv-me
 /plugin install mdv-mermaid --marketplace negipo/mdv
 ```
 
+Or from a shell:
+
+```bash
+claude plugin marketplace add negipo/mdv
+claude plugin install mdv-mermaid@mdv
+```
+
+- Images appear when Claude Code runs in fullscreen mode (`"tui": "fullscreen"` in settings).
 - Claude Code draws images in kitty, Ghostty and iTerm2 3.5 or later. In other terminals, add `export CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1` to your shell profile.
 - See [claude-plugin/mdv-mermaid](claude-plugin/mdv-mermaid/README.md) for details.
 
