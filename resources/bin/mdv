@@ -2,6 +2,7 @@
 APP_PATH="${MDV_APP_PATH:-/Applications/mdv.app}"
 SOCKET_PATH="${MDV_SOCKET_PATH:-$HOME/Library/Application Support/mdv/run/cli.sock}"
 OPEN_BIN="${MDV_OPEN_BIN:-/usr/bin/open}"
+PGREP_BIN="${MDV_PGREP_BIN:-/usr/bin/pgrep}"
 SHARE_TIMEOUT="${MDV_SHARE_TIMEOUT:-10}"
 RENDER_TIMEOUT="${MDV_RENDER_TIMEOUT:-15}"
 USAGE="usage: mdv [--share | --unshare] [file ...]
@@ -55,8 +56,38 @@ request() {
     -o "$BODY_FILE" -w '%{http_code}' "http://localhost/$endpoint" 2>/dev/null
 }
 
+launch_app() {
+  local run_dir lock lock_age app_pattern
+  app_pattern="^$(printf '%s' "$APP_PATH" | sed 's/[][\\.*^$+?(){}|]/\\&/g')/Contents/MacOS/"
+  if "$PGREP_BIN" -f "$app_pattern" >/dev/null 2>&1; then
+    return
+  fi
+  launch_decided=1
+  run_dir="$(dirname "$SOCKET_PATH")"
+  [ -d "$run_dir" ] || mkdir -p -m 700 "$run_dir" 2>/dev/null
+  lock="$run_dir/launch.lock"
+  if ! mkdir "$lock" 2>/dev/null; then
+    lock_age=$(($(date +%s) - $(stat -f %m "$lock" 2>/dev/null || date +%s)))
+    [ "$lock_age" -gt "$RENDER_TIMEOUT" ] || return
+    rmdir "$lock" 2>/dev/null
+    mkdir "$lock" 2>/dev/null || return
+  fi
+  LAUNCH_LOCK="$lock"
+  if ! "$OPEN_BIN" -g -j -a "$APP_PATH" --args --background >/dev/null 2>&1; then
+    echo "mdv: could not launch $APP_PATH" >&2
+    exit 1
+  fi
+}
+
+release_launch_lock() {
+  if [ -n "$LAUNCH_LOCK" ]; then
+    rmdir "$LAUNCH_LOCK" 2>/dev/null
+    LAUNCH_LOCK=""
+  fi
+}
+
 render_mermaid() {
-  local input out status launched=0 max_time
+  local input out status curl_status max_time launch_decided=0
   if [ -z "$output" ] || [ "$expect_output" -eq 1 ] || [ ${#files[@]} -gt 1 ]; then
     echo "$USAGE" >&2
     exit 1
@@ -64,7 +95,8 @@ render_mermaid() {
 
   BODY_FILE="$(mktemp)"
   INPUT_FILE=""
-  trap 'rm -f "$BODY_FILE" "$INPUT_FILE"' EXIT
+  LAUNCH_LOCK=""
+  trap 'rm -f "$BODY_FILE" "$INPUT_FILE"; release_launch_lock' EXIT
 
   if [ ${#files[@]} -eq 1 ]; then
     if [ ! -e "${files[0]}" ]; then
@@ -89,18 +121,28 @@ render_mermaid() {
     status="$(curl -s --max-time "$max_time" --unix-socket "$SOCKET_PATH" -G \
       --data-urlencode "path=$input" --data-urlencode "out=$out" \
       -o "$BODY_FILE" -w '%{http_code}' "http://localhost/render-mermaid" 2>/dev/null)"
+    curl_status=$?
     case "$status" in
       200)
         exit 0
+        ;;
+      400)
+        echo "mdv: the running mdv app is older than this command; quit and reopen mdv" >&2
+        exit 1
         ;;
       422 | 500)
         echo "mdv: $(cat "$BODY_FILE")" >&2
         exit 1
         ;;
       000)
-        if [ "$launched" -eq 0 ]; then
-          "$OPEN_BIN" -g -j -a "$APP_PATH" --args --background
-          launched=1
+        if [ "$curl_status" -eq 28 ]; then
+          echo "mdv: timed out waiting for mdv" >&2
+          exit 1
+        fi
+        if [ "$curl_status" -eq 7 ] || [ ! -e "$SOCKET_PATH" ]; then
+          [ "$launch_decided" -eq 0 ] && launch_app
+        else
+          release_launch_lock
         fi
         ;;
       *)

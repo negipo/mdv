@@ -1,104 +1,7 @@
 import XCTest
 @testable import mdv
 
-final class CLIScriptTests: XCTestCase {
-    private struct Result {
-        let stdout: String
-        let stderr: String
-        let status: Int32
-    }
-
-    private var directory: String!
-    private var socketPath: String!
-    private var openLogPath: String!
-    private var openBinPath: String!
-    private var docPath: String!
-    private var server: CLISocketServer?
-    private var commands: [CLISocketServer.Command] = []
-
-    override func setUpWithError() throws {
-        let base = String(cString: realpath(NSTemporaryDirectory(), nil))
-        directory = base + "/mdvs" + String(UInt32.random(in: 0..<1_000_000))
-        try FileManager.default.createDirectory(atPath: directory + "/sub", withIntermediateDirectories: true)
-        socketPath = directory + "/run/cli.sock"
-        openLogPath = directory + "/open.log"
-        openBinPath = directory + "/fake-open"
-        docPath = directory + "/a.md"
-        FileManager.default.createFile(atPath: docPath, contents: Data("# a".utf8))
-        let script = "#!/bin/bash\nfor a in \"$@\"; do echo \"$a\" >> \"\(openLogPath!)\"; done\n"
-            + "echo --- >> \"\(openLogPath!)\"\n"
-        try script.write(toFile: openBinPath, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: openBinPath)
-    }
-
-    override func tearDown() {
-        server?.stop()
-        server = nil
-        try? FileManager.default.removeItem(atPath: directory)
-    }
-
-    private typealias Handler = (CLISocketServer.Command, @escaping (CLISocketServer.Reply) -> Void) -> Void
-
-    private func serve(_ handler: @escaping Handler) {
-        let server = CLISocketServer(socketPath: socketPath) { [weak self] command, reply in
-            self?.commands.append(command)
-            handler(command, reply)
-        }
-        XCTAssertNoThrow(try server.start())
-        self.server = server
-    }
-
-    private func runCLI(
-        _ arguments: [String], timeout: String = "10", cwd: String? = nil, input: String? = nil,
-        extraEnvironment: [String: String] = [:]
-    ) throws -> Result {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: Bundle.main.resourcePath! + "/bin/mdv")
-        process.arguments = arguments
-        process.currentDirectoryURL = URL(fileURLWithPath: cwd ?? directory)
-        process.environment = [
-            "PATH": "/usr/bin:/bin",
-            "HOME": directory,
-            "MDV_APP_PATH": "/tmp/Fake.app",
-            "MDV_SOCKET_PATH": socketPath,
-            "MDV_OPEN_BIN": openBinPath,
-            "MDV_SHARE_TIMEOUT": timeout,
-            "MDV_RENDER_TIMEOUT": timeout
-        ].merging(extraEnvironment) { _, extra in extra }
-        let out = Pipe()
-        let err = Pipe()
-        process.standardOutput = out
-        process.standardError = err
-        let stdin = Pipe()
-        process.standardInput = stdin
-        let finished = expectation(description: "cli finishes")
-        process.terminationHandler = { _ in finished.fulfill() }
-        try process.run()
-        if let input { stdin.fileHandleForWriting.write(Data(input.utf8)) }
-        try? stdin.fileHandleForWriting.close()
-        wait(for: [finished], timeout: 30)
-        let stdout = String(bytes: out.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-        let stderr = String(bytes: err.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-        return Result(stdout: stdout, stderr: stderr, status: process.terminationStatus)
-    }
-
-    private func openInvocations() -> [[String]] {
-        guard let log = try? String(contentsOfFile: openLogPath, encoding: .utf8) else { return [] }
-        var result: [[String]] = []
-        var current: [String] = []
-        for line in log.components(separatedBy: "\n").dropLast() {
-            if line == "---" {
-                result.append(current)
-                current = []
-            } else {
-                current.append(line)
-            }
-        }
-        return result
-    }
-
-    private let usage = "usage: mdv [--share | --unshare] [file ...]\n       mdv --render-mermaid [file] -o out.png\n"
-
+final class CLIScriptTests: CLIScriptTestCase {
     // --shareはURLだけを標準出力に出す
     func testSharePrintsURLOnly() throws {
         serve { command, reply in
@@ -330,5 +233,73 @@ final class CLIScriptTests: XCTestCase {
         XCTAssertEqual(result.status, 1)
         XCTAssertEqual(commands.count, 1)
         XCTAssertLessThan(Date().timeIntervalSince(started), 5)
+    }
+
+    // 起動中のアプリの応答が上限より遅いときは、openを呼ばずにタイムアウトする
+    func testRenderMermaidSlowAppTimesOutWithoutLaunching() throws {
+        serve { _, reply in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { reply(.init(status: 200, body: "x\n")) }
+        }
+        let result = try runCLI(["--render-mermaid", docPath, "-o", directory + "/out.png"], timeout: "2")
+        XCTAssertEqual(result.stderr, "mdv: timed out waiting for mdv\n")
+        XCTAssertEqual(result.status, 1)
+        XCTAssertEqual(openInvocations(), [])
+    }
+
+    // ソケットがないときに同時に走った複数のCLIのうち、openを呼ぶのは1つだけ
+    func testParallelRenderMermaidLaunchesAppOnce() throws {
+        let running = try (0..<3).map { index in
+            try startCLI(["--render-mermaid", docPath, "-o", directory + "/out\(index).png"], timeout: "2")
+        }
+        let results = finish(running)
+        for result in results {
+            XCTAssertEqual(result.stderr, "mdv: timed out waiting for mdv\n")
+            XCTAssertEqual(result.status, 1)
+        }
+        XCTAssertEqual(openInvocations(), [["-g", "-j", "-a", "/tmp/Fake.app", "--args", "--background"]])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory + "/run/launch.lock"))
+    }
+
+    // アプリのプロセスが動いていればソケットがまだなくてもopenを呼ばない
+    func testRenderMermaidDoesNotLaunchWhenAppIsRunning() throws {
+        let result = try runCLI(
+            ["--render-mermaid", docPath, "-o", directory + "/out.png"], timeout: "1",
+            extraEnvironment: ["MDV_PGREP_BIN": "/usr/bin/true"])
+        XCTAssertEqual(result.stderr, "mdv: timed out waiting for mdv\n")
+        XCTAssertEqual(result.status, 1)
+        XCTAssertEqual(openInvocations(), [])
+    }
+
+    // 上限より古い起動ロックは残骸として消し、openを呼ぶ
+    func testRenderMermaidRemovesStaleLaunchLock() throws {
+        let lock = directory + "/run/launch.lock"
+        try FileManager.default.createDirectory(atPath: lock, withIntermediateDirectories: true)
+        try FileManager.default.setAttributes(
+            [.modificationDate: Date().addingTimeInterval(-60)], ofItemAtPath: lock)
+        let result = try runCLI(["--render-mermaid", docPath, "-o", directory + "/out.png"], timeout: "1")
+        XCTAssertEqual(result.status, 1)
+        XCTAssertEqual(openInvocations(), [["-g", "-j", "-a", "/tmp/Fake.app", "--args", "--background"]])
+    }
+
+    // openが失敗したら上限を待たずに理由を出して終了コード1
+    func testRenderMermaidFailsFastWhenOpenFails() throws {
+        let started = Date()
+        let result = try runCLI(
+            ["--render-mermaid", docPath, "-o", directory + "/out.png"], timeout: "10",
+            extraEnvironment: ["MDV_OPEN_BIN": "/usr/bin/false"])
+        XCTAssertEqual(result.stderr, "mdv: could not launch /tmp/Fake.app\n")
+        XCTAssertEqual(result.status, 1)
+        XCTAssertLessThan(Date().timeIntervalSince(started), 5)
+    }
+
+    // 400は古いアプリが応答したものとして、再起動を促して終了コード1
+    func testRenderMermaidOldAppAsksForRestart() throws {
+        serve { _, reply in reply(.init(status: 400, body: "bad request\n")) }
+        let result = try runCLI(["--render-mermaid", docPath, "-o", directory + "/out.png"])
+        XCTAssertEqual(result.stdout, "")
+        XCTAssertEqual(
+            result.stderr, "mdv: the running mdv app is older than this command; quit and reopen mdv\n")
+        XCTAssertEqual(result.status, 1)
+        XCTAssertEqual(openInvocations(), [])
     }
 }
