@@ -5,7 +5,7 @@ A Claude Code plugin that draws mermaid code blocks in Claude's replies as image
 ## Requirements
 
 - mdv with the `mdv --render-mermaid` command, installed with `brew install --cask negipo/tap/mdv`. Older versions of mdv show ``mermaid: open: unrecognized option `--render-mermaid'`` under the diagram source.
-- A terminal that Claude Code draws images in (kitty, Ghostty, iTerm2 3.5 or later). In other terminals, set `CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1` in your shell profile; otherwise the diagram source is shown in place of the image.
+- A terminal that Claude Code draws images in (kitty, Ghostty, iTerm2 3.5 or later). In other terminals, add `"env": { "CLAUDE_CODE_FORCE_TERMINAL_IMAGES": "1" }` to `~/.claude/settings.json`; otherwise the diagram source is shown in place of the image.
 
 ## Install
 
