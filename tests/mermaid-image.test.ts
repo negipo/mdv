@@ -43,4 +43,20 @@ describe("renderMermaidImage", () => {
     expect(el.querySelector("svg")).not.toBeNull();
     expect(size).toEqual({ width: 0, height: 0 });
   });
+
+  // svgはviewBoxの大きさで固定し、親の幅に合わせて縮まないようにする
+  it("svgの幅と高さをviewBoxの値にしてmax-widthを外す", async () => {
+    parse.mockResolvedValue({ diagramType: "flowchart" });
+    render.mockResolvedValue({
+      svg: '<svg xmlns="http://www.w3.org/2000/svg" width="100%" viewBox="-50 -10 3294.5 70" style="max-width: 3294.5px;"><g/></svg>',
+    });
+    const el = document.createElement("div");
+
+    await renderMermaidImage("graph LR\nA-->B", el);
+
+    const svg = el.querySelector("svg");
+    expect(svg?.getAttribute("width")).toBe("3294.5");
+    expect(svg?.getAttribute("height")).toBe("70");
+    expect(svg?.style.maxWidth).toBe("none");
+  });
 });
