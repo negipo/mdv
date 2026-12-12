@@ -16,7 +16,7 @@ extension AppDelegate {
             switch result {
             case .success(let png):
                 do {
-                    try png.write(to: URL(fileURLWithPath: out))
+                    try png.write(to: URL(fileURLWithPath: out), options: .atomic)
                     reply(CLISocketServer.Reply(status: 200, body: "\(out)\n"))
                 } catch {
                     reply(CLISocketServer.Reply(status: 500, body: "cannot write \(out)\n"))
