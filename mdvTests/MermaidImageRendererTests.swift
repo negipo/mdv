@@ -32,13 +32,79 @@ final class MermaidImageRendererTests: XCTestCase {
         XCTAssertGreaterThan(pixelsWide, 0, file: file, line: line)
     }
 
+    private static let stubPageHTML = """
+        <!DOCTYPE html>
+        <html><head><style>
+        html, body { margin: 0; background: #fff; }
+        #diagram { display: inline-block; width: 120px; height: 45px; background: #c00; }
+        </style></head><body><div id="diagram"></div><script>
+        window.renderMermaidImage = (source) => source === "hang"
+          ? new Promise(() => {})
+          : Promise.resolve({ ok: true, width: 120, height: 45 });
+        </script></body></html>
+        """
+
+    private func makeStubPage() throws -> URL {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mdv-mermaid-stub-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("index.html")
+        try Self.stubPageHTML.write(to: url, atomically: true, encoding: .utf8)
+        return url
+    }
+
+    private func pixelSize(_ result: Result<Data, MermaidImageFailure>?) -> CGSize? {
+        guard case .success(let data)? = result, let rep = NSBitmapImageRep(data: data) else { return nil }
+        return CGSize(width: rep.pixelsWide, height: rep.pixelsHigh)
+    }
+
     // 正しい図はPNGになり、画素の幅が0より大きい
     func testValidDiagramProducesPNG() {
-        let result = render(validSource)
-        assertPNG(result)
-        if case .success(let data)? = result {
-            try? data.write(to: URL(fileURLWithPath: "/tmp/mdv-mermaid-image-test.png"))
+        assertPNG(render(validSource))
+    }
+
+    // PNGの画素数は#diagramのCSS上の大きさのちょうど2倍になる
+    func testPNGIsTwiceTheCSSSize() throws {
+        let renderer = MermaidImageRenderer(pageURL: try makeStubPage())
+        XCTAssertEqual(pixelSize(render("ok", with: renderer)), CGSize(width: 240, height: 90))
+    }
+
+    // 画面の倍率で大きく撮れたスナップショットも、指定した画素数のPNGにする
+    func testPNGDensityDoesNotFollowBackingScale() throws {
+        let snapshot = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 480, pixelsHigh: 180,
+                                        bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                        colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)
+        let image = NSImage(size: NSSize(width: 240, height: 90))
+        image.addRepresentation(try XCTUnwrap(snapshot))
+
+        let png = try XCTUnwrap(MermaidImageRenderer.whiteBackgroundPNG(from: image, pixelWidth: 240, pixelHeight: 90))
+
+        XCTAssertEqual(pixelSize(.success(png)), CGSize(width: 240, height: 90))
+    }
+
+    // 300pxより広い図も縮まず、本来の幅で描かれる
+    func testWideDiagramKeepsNaturalWidth() throws {
+        let source = "graph LR\n" + (0..<8).map { "  N\($0)[Node number \($0)] --> N\($0 + 1)" }
+            .joined(separator: "\n")
+        let size = try XCTUnwrap(pixelSize(render(source)))
+        XCTAssertGreaterThan(size.width, CGFloat((300 + 32) * 2))
+    }
+
+    // 時間切れになった依頼はfailedで返り、次の依頼は描ける
+    func testRequestAfterTimeoutSucceeds() throws {
+        let renderer = MermaidImageRenderer(pageURL: try makeStubPage(), timeout: 0.5)
+        var hangResults: [Result<Data, MermaidImageFailure>] = []
+        let timedOut = expectation(description: "timed out")
+        renderer.render(source: "hang") { value in
+            hangResults.append(value)
+            timedOut.fulfill()
         }
+        wait(for: [timedOut], timeout: 10)
+
+        XCTAssertEqual(hangResults, [.failure(.failed("timed out"))])
+        XCTAssertEqual(pixelSize(render("ok", with: renderer)), CGSize(width: 240, height: 90))
+        XCTAssertEqual(hangResults.count, 1)
     }
 
     // 構文が誤った図はsyntaxで返り、理由が空でない

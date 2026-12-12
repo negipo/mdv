@@ -26,6 +26,11 @@ final class MermaidImageRenderer: NSObject, MermaidImageRendering {
         case failed(String)
     }
 
+    private struct InFlight {
+        let generation: Int
+        let completion: Completion
+    }
+
     private static let pixelDensity: CGFloat = 2
     private static let defaultSize = NSSize(width: 800, height: 600)
     private static let renderScript = """
@@ -35,13 +40,20 @@ final class MermaidImageRenderer: NSObject, MermaidImageRendering {
         return { ok: true, x: rect.x, y: rect.y, width: rect.width, height: rect.height };
         """
 
+    private let pageURL: URL?
+    private let timeout: TimeInterval
     private let window: NSWindow
-    private let webView: WKWebView
+    private var webView: WKWebView
     private var loadState = LoadState.loading
     private var queue: [Request] = []
-    private var isRendering = false
+    private var inFlight: InFlight?
+    private var generation = 0
+    private var timeoutWork: DispatchWorkItem?
 
-    override init() {
+    init(pageURL: URL? = Bundle.main.url(forResource: "mermaid-image", withExtension: "html"),
+         timeout: TimeInterval = 10) {
+        self.pageURL = pageURL
+        self.timeout = timeout
         let frame = NSRect(origin: .zero, size: Self.defaultSize)
         webView = WKWebView(frame: frame, configuration: WKWebViewConfiguration())
         window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: true)
@@ -63,33 +75,65 @@ final class MermaidImageRenderer: NSObject, MermaidImageRendering {
     }
 
     private func load() {
-        guard let htmlURL = Bundle.main.url(forResource: "mermaid-image", withExtension: "html") else {
+        guard let pageURL else {
             loadState = .failed("mermaid-image.html not found")
             return
         }
         loadState = .loading
-        webView.loadFileURL(htmlURL, allowingReadAccessTo: htmlURL.deletingLastPathComponent())
+        webView.loadFileURL(pageURL, allowingReadAccessTo: pageURL.deletingLastPathComponent())
+    }
+
+    private func replaceWebView() {
+        webView.navigationDelegate = nil
+        webView.stopLoading()
+        webView = WKWebView(frame: NSRect(origin: .zero, size: Self.defaultSize),
+                            configuration: WKWebViewConfiguration())
+        webView.navigationDelegate = self
+        window.setContentSize(Self.defaultSize)
+        window.contentView = webView
+        load()
     }
 
     private func processNext() {
-        guard !isRendering, !queue.isEmpty else { return }
+        guard inFlight == nil, !queue.isEmpty else { return }
         switch loadState {
         case .loading:
             return
         case .failed(let message):
-            failAll(message)
+            let requests = queue
+            queue.removeAll()
+            replaceWebView()
+            requests.forEach { $0.completion(.failure(.failed(message))) }
         case .loaded:
             let request = queue.removeFirst()
-            isRendering = true
-            draw(request.source) { [weak self] result in
-                request.completion(result)
-                self?.isRendering = false
-                self?.processNext()
+            generation += 1
+            let current = generation
+            inFlight = InFlight(generation: current, completion: request.completion)
+            let work = DispatchWorkItem { [weak self] in
+                self?.finish(current, with: .failure(.failed("timed out")), replacingWebView: true)
+            }
+            timeoutWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + timeout, execute: work)
+            draw(request.source, generation: current) { [weak self] result in
+                self?.finish(current, with: result, replacingWebView: false)
             }
         }
     }
 
-    private func draw(_ source: String, completion: @escaping Completion) {
+    private func finish(_ generation: Int, with result: Result<Data, MermaidImageFailure>,
+                        replacingWebView: Bool) {
+        guard let inFlight, inFlight.generation == generation else { return }
+        self.inFlight = nil
+        timeoutWork?.cancel()
+        timeoutWork = nil
+        if replacingWebView {
+            replaceWebView()
+        }
+        inFlight.completion(result)
+        processNext()
+    }
+
+    private func draw(_ source: String, generation: Int, completion: @escaping Completion) {
         resize(to: Self.defaultSize)
         webView.callAsyncJavaScript(Self.renderScript, arguments: ["source": source],
                                     in: nil, in: .page) { result in
@@ -101,6 +145,7 @@ final class MermaidImageRenderer: NSObject, MermaidImageRendering {
                 case .failure(let failure):
                     completion(.failure(failure))
                 case .success(let rect):
+                    guard self.inFlight?.generation == generation else { return }
                     self.snapshot(rect, completion: completion)
                 }
             }
@@ -131,12 +176,15 @@ final class MermaidImageRenderer: NSObject, MermaidImageRendering {
         config.rect = rect
         config.snapshotWidth = NSNumber(value: Double(rect.width * Self.pixelDensity))
         config.afterScreenUpdates = true
+        let pixelWidth = max(1, Int((rect.width * Self.pixelDensity).rounded()))
+        let pixelHeight = max(1, Int((rect.height * Self.pixelDensity).rounded()))
         webView.takeSnapshot(with: config) { image, error in
             guard let image else {
                 completion(.failure(.failed(error?.localizedDescription ?? "Snapshot failed")))
                 return
             }
-            guard let png = Self.whiteBackgroundPNG(from: image) else {
+            guard let png = Self.whiteBackgroundPNG(from: image, pixelWidth: pixelWidth,
+                                                    pixelHeight: pixelHeight) else {
                 completion(.failure(.failed("Could not encode PNG")))
                 return
             }
@@ -147,29 +195,23 @@ final class MermaidImageRenderer: NSObject, MermaidImageRendering {
     private func resize(to size: NSSize) {
         guard webView.frame.size != size else { return }
         window.setContentSize(size)
-        webView.frame = NSRect(origin: .zero, size: size)
     }
 
-    private static func whiteBackgroundPNG(from image: NSImage) -> Data? {
+    static func whiteBackgroundPNG(from image: NSImage, pixelWidth: Int, pixelHeight: Int) -> Data? {
         guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
-              let context = CGContext(data: nil, width: cgImage.width, height: cgImage.height,
+              let context = CGContext(data: nil, width: pixelWidth, height: pixelHeight,
                                       bitsPerComponent: 8, bytesPerRow: 0,
                                       space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
                                       bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else {
             return nil
         }
-        let bounds = CGRect(x: 0, y: 0, width: cgImage.width, height: cgImage.height)
+        let bounds = CGRect(x: 0, y: 0, width: pixelWidth, height: pixelHeight)
+        context.interpolationQuality = .high
         context.setFillColor(.white)
         context.fill(bounds)
         context.draw(cgImage, in: bounds)
         guard let flattened = context.makeImage() else { return nil }
         return NSBitmapImageRep(cgImage: flattened).representation(using: .png, properties: [:])
-    }
-
-    private func failAll(_ message: String) {
-        let requests = queue
-        queue.removeAll()
-        requests.forEach { $0.completion(.failure(.failed(message))) }
     }
 }
 
