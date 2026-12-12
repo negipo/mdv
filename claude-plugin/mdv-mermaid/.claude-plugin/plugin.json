@@ -1,0 +1,8 @@
+{
+  "name": "mdv-mermaid",
+  "version": "0.1.0",
+  "description": "Draws mermaid code blocks in Claude Code replies as images rendered by mdv",
+  "author": { "name": "negipo" },
+  "license": "MIT",
+  "types": "./types/index.d.ts"
+}

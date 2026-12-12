@@ -25,6 +25,7 @@ Useful as a preview tool for coding agents — add `mdv` to your AGENTS.md to le
 - Live reload on file changes
 - Share on local network — `mdv --share file.md` prints a URL readable from other devices on the same network
 - Render a mermaid diagram to PNG — `mdv --render-mermaid diagram.mmd -o diagram.png`
+- Claude Code plugin that draws mermaid code blocks in replies as images
 - Dark mode support
 - Send to App — paste path/content to any configured app (Cmd+S)
 
@@ -62,6 +63,15 @@ mdv --render-mermaid diagram.mmd -o diagram.png
 - mdv starts in the background if it is not running, without opening a window.
 - Syntax errors are reported on stderr with exit code 1.
 - `MDV_RENDER_TIMEOUT` (seconds, default 15) limits the wait for mdv and the rendering.
+
+To draw mermaid code blocks in Claude Code replies as images, install the mdv-mermaid plugin at the prompt of a Claude Code session:
+
+```
+/plugin install mdv-mermaid --marketplace negipo/mdv
+```
+
+- Claude Code draws images in kitty, Ghostty and iTerm2 3.5 or later. In other terminals, add `export CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1` to your shell profile.
+- See [claude-plugin/mdv-mermaid](claude-plugin/mdv-mermaid/README.md) for details.
 
 To let coding agents preview Markdown, add the following to your AGENTS.md:
 
