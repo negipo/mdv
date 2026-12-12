@@ -56,7 +56,7 @@ const world = (on: On, options: { files?: string[]; env?: Record<string, string>
     })
   })
 
-  return { runs, argvs }
+  return { runs, argvs, files }
 }
 
 describe('mdv-mermaid', () => {
@@ -137,6 +137,35 @@ describe('mdv-mermaid', () => {
     expect(await ui.find({ type: 'Text', text: /engine block/ })).toBeDefined()
     expect((await ui.find({ type: 'Text', text: /^mermaid:/ }))?.text).toBe('mermaid: Parse error')
     await ui.unmount()
+  })
+
+  test('mdvが失敗したあとにアプリが同じPNGを書いていれば、理由ではなく画像を描く', async ($, on) => {
+    const clock = mock.clock(on)
+    const { runs, files } = world(on)
+    on('ui.render', ($, e) => {
+      const { Text } = $.ui.resolve(e)
+
+      return <Text>engine block</Text>
+    })
+
+    const ui = await $.ui.mount(codeBlock(true))
+    await clock.settle()
+    runs[0]?.finish(ran(1, 'mdv: timed out waiting for mdv\n'))
+    await clock.settle()
+    expect((await ui.find({ type: 'Text', text: /^mermaid:/ }))?.text).toBe('mermaid: timed out waiting for mdv')
+    await ui.unmount()
+
+    const out = runs[0]?.argv[runs[0].argv.indexOf('-o') + 1]
+    expect(out).toBeDefined()
+    if (out !== undefined) files.add(out)
+
+    const again = await $.ui.mount(codeBlock(true))
+    await clock.settle()
+
+    expect((await again.find({ type: 'Image' }))?.props.alt).toBe(SOURCE)
+    expect(await again.find({ type: 'Text', text: /^mermaid:/ })).toBeUndefined()
+    expect(runs).toHaveLength(1)
+    await again.unmount()
   })
 
   test('mdvが見つからなければ元の文字の下にその旨を出す', async ($, on) => {

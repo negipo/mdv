@@ -100,16 +100,13 @@ export const register: Register = on => {
     try {
       const id = await sha256(source)
       const { value } = await $.state.get({ ...renders, id })
-      if (value?.status === 'failed') return withReason(value.reason)
-
       const dir = await cacheDir($)
       const cached = dir === undefined ? undefined : `${dir}/${id}.png`
-      const path =
-        value?.status === 'done'
-          ? value.path
-          : value === undefined && cached !== undefined && (await isFile($, cached))
-            ? cached
-            : undefined
+      const isCached =
+        (value === undefined || value.status === 'failed') && cached !== undefined && (await isFile($, cached))
+      if (value?.status === 'failed' && !isCached) return withReason(value.reason)
+
+      const path = value?.status === 'done' ? value.path : isCached ? cached : undefined
       if (path === undefined) {
         if (value === undefined) {
           $.clock.after(0, () => {
