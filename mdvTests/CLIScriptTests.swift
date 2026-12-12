@@ -49,7 +49,8 @@ final class CLIScriptTests: XCTestCase {
     }
 
     private func runCLI(
-        _ arguments: [String], timeout: String = "10", cwd: String? = nil, extraEnvironment: [String: String] = [:]
+        _ arguments: [String], timeout: String = "10", cwd: String? = nil, input: String? = nil,
+        extraEnvironment: [String: String] = [:]
     ) throws -> Result {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: Bundle.main.resourcePath! + "/bin/mdv")
@@ -61,15 +62,20 @@ final class CLIScriptTests: XCTestCase {
             "MDV_APP_PATH": "/tmp/Fake.app",
             "MDV_SOCKET_PATH": socketPath,
             "MDV_OPEN_BIN": openBinPath,
-            "MDV_SHARE_TIMEOUT": timeout
+            "MDV_SHARE_TIMEOUT": timeout,
+            "MDV_RENDER_TIMEOUT": timeout
         ].merging(extraEnvironment) { _, extra in extra }
         let out = Pipe()
         let err = Pipe()
         process.standardOutput = out
         process.standardError = err
+        let stdin = Pipe()
+        process.standardInput = stdin
         let finished = expectation(description: "cli finishes")
         process.terminationHandler = { _ in finished.fulfill() }
         try process.run()
+        if let input { stdin.fileHandleForWriting.write(Data(input.utf8)) }
+        try? stdin.fileHandleForWriting.close()
         wait(for: [finished], timeout: 30)
         let stdout = String(bytes: out.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
         let stderr = String(bytes: err.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
@@ -91,7 +97,7 @@ final class CLIScriptTests: XCTestCase {
         return result
     }
 
-    private let usage = "usage: mdv [--share | --unshare] [file ...]\n"
+    private let usage = "usage: mdv [--share | --unshare] [file ...]\n       mdv --render-mermaid [file] -o out.png\n"
 
     // --shareはURLだけを標準出力に出す
     func testSharePrintsURLOnly() throws {
@@ -239,5 +245,90 @@ final class CLIScriptTests: XCTestCase {
         XCTAssertEqual(result.status, 0)
         XCTAssertEqual(openInvocations(), [["-a", "/tmp/Fake.app", "a.md"]])
         XCTAssertEqual(commands, [])
+    }
+
+    // --render-mermaidにファイルを渡すと絶対パスのpathとoutがhandlerに届き、標準出力は空
+    func testRenderMermaidSendsAbsolutePaths() throws {
+        let source = directory + "/sub/d.mmd"
+        FileManager.default.createFile(atPath: source, contents: Data("graph TD; A-->B".utf8))
+        let out = directory + "/sub/out.png"
+        serve { _, reply in reply(.init(status: 200, body: out + "\n")) }
+        let result = try runCLI(["--render-mermaid", "sub/d.mmd", "-o", "sub/out.png"])
+        XCTAssertEqual(result.stdout, "")
+        XCTAssertEqual(result.stderr, "")
+        XCTAssertEqual(result.status, 0)
+        XCTAssertEqual(commands, [.renderMermaid(path: source, out: out)])
+        XCTAssertEqual(openInvocations(), [])
+    }
+
+    // 標準入力のmermaidは一時ファイルに書かれ、handlerには同じ中身のpathが届く
+    func testRenderMermaidReadsStdin() throws {
+        var received: String?
+        serve { command, reply in
+            if case .renderMermaid(let path, _) = command {
+                received = try? String(contentsOfFile: path, encoding: .utf8)
+            }
+            reply(.init(status: 200, body: "x\n"))
+        }
+        let result = try runCLI(["--render-mermaid", "-o", directory + "/out.png"], input: "graph TD; A-->B\n")
+        XCTAssertEqual(result.status, 0)
+        XCTAssertEqual(received, "graph TD; A-->B\n")
+    }
+
+    // 422の本文は標準エラーに出して終了コード1
+    func testRenderMermaidParseErrorGoesToStderr() throws {
+        serve { _, reply in reply(.init(status: 422, body: "Parse error\n")) }
+        let result = try runCLI(["--render-mermaid", docPath, "-o", directory + "/out.png"])
+        XCTAssertEqual(result.stdout, "")
+        XCTAssertEqual(result.stderr, "mdv: Parse error\n")
+        XCTAssertEqual(result.status, 1)
+    }
+
+    // --shareとの同時指定、-oなし、fileが2つ以上は使い方のエラー
+    func testRenderMermaidUsageErrors() throws {
+        let cases: [[String]] = [
+            ["--render-mermaid", "--share", docPath, "-o", "o.png"],
+            ["--render-mermaid", docPath],
+            ["--render-mermaid", docPath, docPath, "-o", "o.png"]
+        ]
+        for arguments in cases {
+            let result = try runCLI(arguments)
+            XCTAssertEqual(result.stderr, usage)
+            XCTAssertEqual(result.stdout, "")
+            XCTAssertEqual(result.status, 1)
+        }
+        XCTAssertEqual(openInvocations(), [])
+    }
+
+    // ソケットがなければ--backgroundでアプリを起動し、立ち上がったサーバへ届く
+    func testRenderMermaidLaunchesAppInBackground() throws {
+        let out = directory + "/out.png"
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+            self.serve { _, reply in reply(.init(status: 200, body: out + "\n")) }
+        }
+        let result = try runCLI(["--render-mermaid", docPath, "-o", out], timeout: "10")
+        XCTAssertEqual(result.stderr, "")
+        XCTAssertEqual(result.status, 0)
+        XCTAssertEqual(openInvocations(), [["-g", "-j", "-a", "/tmp/Fake.app", "--args", "--background"]])
+        XCTAssertEqual(commands, [.renderMermaid(path: docPath, out: out)])
+    }
+
+    // 応答がなければ上限でタイムアウトする
+    func testRenderMermaidTimesOutWithoutSocket() throws {
+        let result = try runCLI(["--render-mermaid", docPath, "-o", directory + "/out.png"], timeout: "1")
+        XCTAssertEqual(result.stderr, "mdv: timed out waiting for mdv\n")
+        XCTAssertEqual(result.status, 1)
+    }
+
+    // 404などの想定外の応答は再試行せず、本文を理由にすぐ終了コード1
+    func testRenderMermaidUnexpectedStatusFailsImmediately() throws {
+        serve { _, reply in reply(.init(status: 404, body: "")) }
+        let started = Date()
+        let result = try runCLI(["--render-mermaid", docPath, "-o", directory + "/out.png"], timeout: "10")
+        XCTAssertEqual(result.stdout, "")
+        XCTAssertEqual(result.stderr, "mdv: unexpected response from mdv (HTTP 404)\n")
+        XCTAssertEqual(result.status, 1)
+        XCTAssertEqual(commands.count, 1)
+        XCTAssertLessThan(Date().timeIntervalSince(started), 5)
     }
 }

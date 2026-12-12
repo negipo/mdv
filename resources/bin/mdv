@@ -3,18 +3,39 @@ APP_PATH="${MDV_APP_PATH:-/Applications/mdv.app}"
 SOCKET_PATH="${MDV_SOCKET_PATH:-$HOME/Library/Application Support/mdv/run/cli.sock}"
 OPEN_BIN="${MDV_OPEN_BIN:-/usr/bin/open}"
 SHARE_TIMEOUT="${MDV_SHARE_TIMEOUT:-10}"
-USAGE="usage: mdv [--share | --unshare] [file ...]"
+RENDER_TIMEOUT="${MDV_RENDER_TIMEOUT:-15}"
+USAGE="usage: mdv [--share | --unshare] [file ...]
+       mdv --render-mermaid [file] -o out.png"
+
+render=0
+for arg in "$@"; do
+  [ "$arg" = "--render-mermaid" ] && render=1
+done
 
 mode=""
 files=()
+output=""
+expect_output=0
 for arg in "$@"; do
+  if [ "$expect_output" -eq 1 ]; then
+    output="$arg"
+    expect_output=0
+    continue
+  fi
   case "$arg" in
-    --share | --unshare)
+    --share | --unshare | --render-mermaid)
       if [ -n "$mode" ] && [ "$mode" != "$arg" ]; then
         echo "$USAGE" >&2
         exit 1
       fi
       mode="$arg"
+      ;;
+    -o)
+      if [ "$render" -eq 1 ]; then
+        expect_output=1
+      else
+        files+=("$arg")
+      fi
       ;;
     *)
       files+=("$arg")
@@ -33,6 +54,75 @@ request() {
   curl -s --max-time 2 --unix-socket "$SOCKET_PATH" -G --data-urlencode "path=$path" \
     -o "$BODY_FILE" -w '%{http_code}' "http://localhost/$endpoint" 2>/dev/null
 }
+
+render_mermaid() {
+  local input out status launched=0 max_time
+  if [ -z "$output" ] || [ "$expect_output" -eq 1 ] || [ ${#files[@]} -gt 1 ]; then
+    echo "$USAGE" >&2
+    exit 1
+  fi
+
+  BODY_FILE="$(mktemp)"
+  INPUT_FILE=""
+  trap 'rm -f "$BODY_FILE" "$INPUT_FILE"' EXIT
+
+  if [ ${#files[@]} -eq 1 ]; then
+    if [ ! -e "${files[0]}" ]; then
+      echo "mdv: ${files[0]}: no such file" >&2
+      exit 1
+    fi
+    input="$(absolute_path "${files[0]}")"
+  else
+    INPUT_FILE="$(mktemp)"
+    cat > "$INPUT_FILE"
+    input="$INPUT_FILE"
+  fi
+  out="$(absolute_path "$output")" || {
+    echo "mdv: $output: no such directory" >&2
+    exit 1
+  }
+
+  SECONDS=0
+  while true; do
+    max_time=$((RENDER_TIMEOUT - SECONDS))
+    [ "$max_time" -lt 1 ] && max_time=1
+    status="$(curl -s --max-time "$max_time" --unix-socket "$SOCKET_PATH" -G \
+      --data-urlencode "path=$input" --data-urlencode "out=$out" \
+      -o "$BODY_FILE" -w '%{http_code}' "http://localhost/render-mermaid" 2>/dev/null)"
+    case "$status" in
+      200)
+        exit 0
+        ;;
+      422 | 500)
+        echo "mdv: $(cat "$BODY_FILE")" >&2
+        exit 1
+        ;;
+      000)
+        if [ "$launched" -eq 0 ]; then
+          "$OPEN_BIN" -g -j -a "$APP_PATH" --args --background
+          launched=1
+        fi
+        ;;
+      *)
+        if [ -s "$BODY_FILE" ]; then
+          echo "mdv: $(cat "$BODY_FILE")" >&2
+        else
+          echo "mdv: unexpected response from mdv (HTTP $status)" >&2
+        fi
+        exit 1
+        ;;
+    esac
+    if [ "$SECONDS" -ge "$RENDER_TIMEOUT" ]; then
+      echo "mdv: timed out waiting for mdv" >&2
+      exit 1
+    fi
+    sleep 0.2
+  done
+}
+
+if [ "$mode" = "--render-mermaid" ]; then
+  render_mermaid
+fi
 
 if [ -z "$mode" ]; then
   if [ ${#files[@]} -eq 0 ]; then
