@@ -78,7 +78,7 @@ claude plugin install mdv-mermaid@mdv
 ```
 
 - Images appear when Claude Code runs in fullscreen mode (`"tui": "fullscreen"` in settings).
-- Claude Code draws images in kitty, Ghostty and iTerm2 3.5 or later. In other terminals, add `export CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1` to your shell profile.
+- Claude Code draws images in kitty, Ghostty and iTerm2 3.5 or later. In other terminals, add `"env": { "CLAUDE_CODE_FORCE_TERMINAL_IMAGES": "1" }` to `~/.claude/settings.json`.
 - See [claude-plugin/mdv-mermaid](claude-plugin/mdv-mermaid/README.md) for details.
 
 To let coding agents preview Markdown, add the following to your AGENTS.md:
