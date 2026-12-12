@@ -246,6 +246,19 @@ final class CLIScriptTests: CLIScriptTestCase {
         XCTAssertEqual(openInvocations(), [])
     }
 
+    // 400は古いアプリが応答したものとして、再起動を促して終了コード1
+    func testRenderMermaidOldAppAsksForRestart() throws {
+        serve { _, reply in reply(.init(status: 400, body: "bad request\n")) }
+        let result = try runCLI(["--render-mermaid", docPath, "-o", directory + "/out.png"])
+        XCTAssertEqual(result.stdout, "")
+        XCTAssertEqual(
+            result.stderr, "mdv: the running mdv app is older than this command; quit and reopen mdv\n")
+        XCTAssertEqual(result.status, 1)
+        XCTAssertEqual(openInvocations(), [])
+    }
+}
+
+extension CLIScriptTests {
     // ソケットがないときに同時に走った複数のCLIのうち、openを呼ぶのは1つだけ
     func testParallelRenderMermaidLaunchesAppOnce() throws {
         let running = try (0..<3).map { index in
@@ -292,14 +305,24 @@ final class CLIScriptTests: CLIScriptTestCase {
         XCTAssertLessThan(Date().timeIntervalSince(started), 5)
     }
 
-    // 400は古いアプリが応答したものとして、再起動を促して終了コード1
-    func testRenderMermaidOldAppAsksForRestart() throws {
-        serve { _, reply in reply(.init(status: 400, body: "bad request\n")) }
-        let result = try runCLI(["--render-mermaid", docPath, "-o", directory + "/out.png"])
-        XCTAssertEqual(result.stdout, "")
-        XCTAssertEqual(
-            result.stderr, "mdv: the running mdv app is older than this command; quit and reopen mdv\n")
-        XCTAssertEqual(result.status, 1)
+    // PATHの先頭に別のstatがあっても、ロックを他のCLIが持っていればopenを呼ばずにタイムアウトする
+    func testRenderMermaidIgnoresStatOnPath() throws {
+        let bin = directory + "/bin"
+        try FileManager.default.createDirectory(atPath: bin, withIntermediateDirectories: true)
+        let stat = bin + "/stat"
+        let script = "#!/bin/bash\necho 'File: \"x\" ID: 0 Namelen: 255'\n"
+        try script.write(toFile: stat, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: stat)
+        try FileManager.default.createDirectory(
+            atPath: directory + "/run/launch.lock", withIntermediateDirectories: true)
+        for environment in [["PATH": bin + ":/usr/bin:/bin"], ["MDV_STAT_BIN": stat]] {
+            let result = try runCLI(
+                ["--render-mermaid", docPath, "-o", directory + "/out.png"], timeout: "1",
+                extraEnvironment: environment)
+            XCTAssertEqual(result.stderr, "mdv: timed out waiting for mdv\n")
+            XCTAssertEqual(result.status, 1)
+        }
         XCTAssertEqual(openInvocations(), [])
+        XCTAssertEqual(commands, [])
     }
 }

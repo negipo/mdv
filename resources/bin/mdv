@@ -3,6 +3,7 @@ APP_PATH="${MDV_APP_PATH:-/Applications/mdv.app}"
 SOCKET_PATH="${MDV_SOCKET_PATH:-$HOME/Library/Application Support/mdv/run/cli.sock}"
 OPEN_BIN="${MDV_OPEN_BIN:-/usr/bin/open}"
 PGREP_BIN="${MDV_PGREP_BIN:-/usr/bin/pgrep}"
+STAT_BIN="${MDV_STAT_BIN:-/usr/bin/stat}"
 SHARE_TIMEOUT="${MDV_SHARE_TIMEOUT:-10}"
 RENDER_TIMEOUT="${MDV_RENDER_TIMEOUT:-15}"
 USAGE="usage: mdv [--share | --unshare] [file ...]
@@ -57,9 +58,9 @@ request() {
 }
 
 launch_app() {
-  local run_dir lock lock_age app_pattern
+  local run_dir lock lock_mtime now app_pattern
   app_pattern="^$(printf '%s' "$APP_PATH" | sed 's/[][\\.*^$+?(){}|]/\\&/g')/Contents/MacOS/"
-  if "$PGREP_BIN" -f "$app_pattern" >/dev/null 2>&1; then
+  if "$PGREP_BIN" -u "$(id -u)" -f "$app_pattern" >/dev/null 2>&1; then
     return
   fi
   launch_decided=1
@@ -67,8 +68,15 @@ launch_app() {
   [ -d "$run_dir" ] || mkdir -p -m 700 "$run_dir" 2>/dev/null
   lock="$run_dir/launch.lock"
   if ! mkdir "$lock" 2>/dev/null; then
-    lock_age=$(($(date +%s) - $(stat -f %m "$lock" 2>/dev/null || date +%s)))
-    [ "$lock_age" -gt "$RENDER_TIMEOUT" ] || return
+    lock_mtime="$("$STAT_BIN" -f %m "$lock" 2>/dev/null)"
+    now="$(date +%s)"
+    case "$lock_mtime" in
+      '' | *[!0-9]*) return ;;
+    esac
+    case "$now" in
+      '' | *[!0-9]*) return ;;
+    esac
+    [ $((now - lock_mtime)) -gt "$RENDER_TIMEOUT" ] || return
     rmdir "$lock" 2>/dev/null
     mkdir "$lock" 2>/dev/null || return
   fi
@@ -163,7 +171,8 @@ render_mermaid() {
 }
 
 if [ "$mode" = "--render-mermaid" ]; then
-  render_mermaid
+  (render_mermaid)
+  exit $?
 fi
 
 if [ -z "$mode" ]; then
