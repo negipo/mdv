@@ -5,6 +5,7 @@ final class CLISocketServer {
     enum Command: Equatable {
         case share(path: String)
         case unshare(path: String)
+        case renderMermaid(path: String, out: String)
     }
 
     struct Reply: Equatable {
@@ -180,6 +181,9 @@ final class CLISocketConnection {
         switch request.path {
         case "/share": return .share(path: path)
         case "/unshare": return .unshare(path: path)
+        case "/render-mermaid":
+            guard let out = request.query["out"], !out.isEmpty else { return nil }
+            return .renderMermaid(path: path, out: out)
         default: return nil
         }
     }

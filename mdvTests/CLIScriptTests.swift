@@ -114,7 +114,7 @@ final class CLIScriptTests: XCTestCase {
             switch command {
             case .share(let path):
                 reply(.init(status: 200, body: "http://h/" + (path as NSString).lastPathComponent + "\n"))
-            case .unshare: reply(.init(status: 200, body: ""))
+            case .unshare, .renderMermaid: reply(.init(status: 200, body: ""))
             }
         }
         let result = try runCLI(["--share", docPath, second])

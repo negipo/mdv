@@ -71,6 +71,31 @@ final class CLISocketServerTests: XCTestCase {
         XCTAssertEqual(result.status, "200")
     }
 
+    // render-mermaidリクエストはデコード済みのpathとoutでhandlerに渡り、Replyがそのまま返る
+    func testRenderMermaidReachesHandlerAndReturnsReply() throws {
+        var received: CLISocketServer.Command?
+        try startServer { command, reply in
+            received = command
+            reply(.init(status: 200, body: "ok\n"))
+        }
+        let result = curl("/render-mermaid?path=/tmp/a%20b.mmd&out=/tmp/o.png")
+        XCTAssertEqual(received, .renderMermaid(path: "/tmp/a b.mmd", out: "/tmp/o.png"))
+        XCTAssertEqual(result.status, "200")
+        XCTAssertEqual(result.body, "ok\n")
+    }
+
+    // render-mermaidはpathとoutのどちらかが欠けると400でhandlerを呼ばない
+    func testRenderMermaidWithoutOutReturns400() throws {
+        var called = false
+        try startServer { _, reply in
+            called = true
+            reply(.init(status: 200, body: ""))
+        }
+        XCTAssertEqual(curl("/render-mermaid?path=/tmp/a.mmd").status, "400")
+        XCTAssertEqual(curl("/render-mermaid?out=/tmp/o.png").status, "400")
+        XCTAssertFalse(called)
+    }
+
     // pathがないリクエストと未知の経路は400でhandlerを呼ばない
     func testBadRequestsReturn400WithoutCallingHandler() throws {
         var called = false

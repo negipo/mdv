@@ -91,6 +91,8 @@ extension AppDelegate {
         case .unshare(let path):
             ShareController.shared.unshare(path: path)
             reply(CLISocketServer.Reply(status: 200, body: ""))
+        case .renderMermaid:
+            reply(CLISocketServer.Reply(status: 500, body: "not supported\n"))
         }
     }
 
