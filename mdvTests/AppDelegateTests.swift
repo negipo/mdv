@@ -216,6 +216,19 @@ final class AppDelegateTests: XCTestCase {
         XCTAssertEqual(wideIndex, tocIndex + 1)
     }
 
+    // 起動引数に--backgroundがあるときだけ裏起動と判定される
+    func testIsBackgroundLaunch() {
+        XCTAssertTrue(AppDelegate.isBackgroundLaunch(arguments: ["/x/mdv", "--background"]))
+        XCTAssertFalse(AppDelegate.isBackgroundLaunch(arguments: ["/x/mdv", "/tmp/a.md"]))
+    }
+
+    // 復元待ちでウィンドウが0枚のときだけセッションを保存しない
+    func testShouldSaveSession() {
+        XCTAssertFalse(AppDelegate.shouldSaveSession(isRestorePending: true, windowCount: 0))
+        XCTAssertTrue(AppDelegate.shouldSaveSession(isRestorePending: true, windowCount: 1))
+        XCTAssertTrue(AppDelegate.shouldSaveSession(isRestorePending: false, windowCount: 0))
+    }
+
     // Wide ContentのショートカットがCmd+Shift+Wになっている
     func testWideContentShortcutIsCmdShiftW() {
         let mainMenu = NSApplication.shared.mainMenu

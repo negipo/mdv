@@ -2,7 +2,10 @@ import AppKit
 
 class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var pendingFilePaths: [String] = []
+    static let backgroundLaunchArgument = "--background"
+
     private var isFinishedLaunching = false
+    private var isRestorePending = false
     private var settingsController: SettingsWindowController?
     private var appearanceObservation: NSKeyValueObservation?
     var cliSocketServer: CLISocketServer?
@@ -35,13 +38,20 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         if !flag {
-            WindowManager.shared.showOpenDialog()
+            if isRestorePending {
+                isRestorePending = false
+                restoreSessionOrShowOpenDialog()
+            } else {
+                WindowManager.shared.showOpenDialog()
+            }
         }
         return true
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        WindowManager.shared.saveSession()
+        if Self.shouldSaveSession(isRestorePending: isRestorePending, windowCount: WindowManager.shared.windowCount) {
+            WindowManager.shared.saveSession()
+        }
         stopCLISocket()
         return .terminateNow
     }
@@ -64,15 +74,30 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             return
         }
 
+        if Self.isBackgroundLaunch(arguments: args) {
+            isRestorePending = true
+            return
+        }
+
+        restoreSessionOrShowOpenDialog()
+    }
+
+    private func restoreSessionOrShowOpenDialog() {
         let sessionFiles = WindowManager.shared.loadSession()
-        if !sessionFiles.isEmpty {
-            for path in sessionFiles where FileManager.default.fileExists(atPath: path) {
-                WindowManager.shared.openOrFocus(filePath: path)
-            }
+        for path in sessionFiles where FileManager.default.fileExists(atPath: path) {
+            WindowManager.shared.openOrFocus(filePath: path)
         }
         if WindowManager.shared.windowCount == 0 {
             WindowManager.shared.showOpenDialog()
         }
+    }
+
+    static func isBackgroundLaunch(arguments: [String]) -> Bool {
+        arguments.dropFirst().contains(backgroundLaunchArgument)
+    }
+
+    static func shouldSaveSession(isRestorePending: Bool, windowCount: Int) -> Bool {
+        !(isRestorePending && windowCount == 0)
     }
 
     private func parseFilePathsFromArgs(_ args: [String]) -> [String] {
